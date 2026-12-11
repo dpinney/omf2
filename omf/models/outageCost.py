@@ -617,6 +617,23 @@ def _meters(value):
 	return [] if pd.isna(value) else str(value).split()
 
 
+def _customerInterruptions(start, finish, meters):
+	"""Yield continuous interruption durations in seconds for individual meters."""
+	events = pd.DataFrame({'start': start, 'finish': finish, 'meters': meters}).sort_values('start')
+	last = {}
+	for begin, end, affected in events.itertuples(index=False, name=None):
+		for meter in set(_meters(affected)):
+			if meter in last:
+				previousStart, previousEnd = last[meter]
+				if begin <= previousEnd:
+					last[meter] = previousStart, max(previousEnd, end)
+					continue
+				yield (previousEnd - previousStart).total_seconds()
+			last[meter] = begin, end
+	for begin, end in last.values():
+		yield (end - begin).total_seconds()
+
+
 def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
 	"""Calculate SAIDI, SAIFI, CAIDI, ASAI and MAIFI over the years represented."""
 	customers = float(numberOfCustomers)
@@ -629,20 +646,24 @@ def stats(mc, sustainedOutageThresholdSeconds, numberOfCustomers):
 		return 0, 0, 0, 0, 0
 
 	start = pd.to_datetime(mc['Start'])
-	seconds = (pd.to_datetime(mc['Finish']) - start).dt.total_seconds()
-	if seconds.isna().any() or (seconds < 0).any():
+	finish = pd.to_datetime(mc['Finish'])
+	if start.isna().any() or finish.isna().any() or (finish < start).any():
 		raise ValueError('Each outage needs a start and a finish at or after the start.')
 	years = set(start.dt.year)
 	customerYears = customers * len(years)
 	customerMinutes = customers * sum((365 + calendar.isleap(year)) * 1440 for year in years)
-	counts = mc['Meters Affected'].map(lambda value: len(_meters(value)))
-	sustained = seconds > threshold
-	interruptions = counts[sustained].sum()
-	minutes = (seconds[sustained] * counts[sustained]).sum() / 60
+	interruptions = momentary = 0
+	minutes = 0.0
+	for seconds in _customerInterruptions(start, finish, mc['Meters Affected']):
+		if seconds > threshold:
+			interruptions += 1
+			minutes += seconds / 60
+		else:
+			momentary += 1
 	# Derive CAIDI before rounding. Even a nonzero SAIFI can round to zero.
 	metrics = (minutes / customerYears, interruptions / customerYears,
 		minutes / interruptions if interruptions else 0, 1 - minutes / customerMinutes,
-		counts[~sustained].sum() / customerYears)
+		momentary / customerYears)
 	return tuple(round(float(value), 5) for value in metrics)
 
 

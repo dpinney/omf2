@@ -14,15 +14,15 @@ Choose **outageCost** from the New Model menu and give the model a name. The exa
 - **Outage data:** `omf/static/testFiles/smartswitch_outagesNew3.csv`, stored in the model as `input_outage.csv`. It has 1,073 outages during 2000: 984 on overhead lines and 89 on underground lines. Causes are bird, squirrel, earthquake and human, and 27 rows have no cause. 25 rows have a blank Meters Affected cell.
 - **Tie lines:** `omf/static/testFiles/testOlinBarreFault.csv`, with 16 normally-open ties.
 
-Click **Run Model**. With the default 200-second threshold, the example has 363 sustained customer interruptions totaling 24,175 customer-minutes and 20,440 momentary customer interruptions.
+Click **Run Model**. With the default 200-second threshold, the example has 365 sustained customer interruptions totaling 24,183 customer-minutes and 20,421 momentary customer interruptions.
 
 | Index | Units | Recorded | Estimated with FLISR |
 |---|---|---:|---:|
-| SAIDI | Minutes of sustained interruption per customer per year | 125.91146 | 103.20833 |
-| SAIFI | Sustained interruptions per customer per year | 1.89062 | 1.21875 |
-| CAIDI | Minutes per sustained customer interruption | 66.59780 | 84.68376 |
+| SAIDI | Minutes of sustained interruption per customer per year | 125.95312 | 103.22917 |
+| SAIFI | Sustained interruptions per customer per year | 1.90104 | 1.22396 |
+| CAIDI | Minutes per sustained customer interruption | 66.25479 | 84.34043 |
 | ASAI | Fraction of customer service time available | 0.99976 | 0.99980 |
-| MAIFI | Momentary interruptions per customer per year | 106.45833 | 38.64583 |
+| MAIFI | Momentary interruptions per customer per year | 106.35938 | 38.62500 |
 
 FLISR isolated 867 faults and could not isolate 181. No lines were unmatched. The remaining 25 events listed no meters. CAIDI rose because switching reduced the number of sustained customer interruptions proportionally more than it reduced their total customer-minutes.
 
@@ -106,7 +106,7 @@ The second chart shows generated faults when **Generate Faults?** is `1` or `2` 
 
 ### Reliability indices
 
-Each name in `Meters Affected` counts as one customer interruption. List each meter only once per row. An outage is sustained only when its duration exceeds the threshold. An outage exactly at the threshold counts as momentary.
+Each distinct meter in `Meters Affected` contributes one interruption for each continuous loss of service. Records for the same meter that overlap or meet at the same timestamp form a single interruption. The combined duration determines whether it exceeds the sustained threshold. An outage exactly at the threshold counts as momentary.
 
 Let *N* be the customer count and *Y* the number of distinct calendar years in the `Start` column. Each represented year counts as a full year, even if the file covers only part of it. A year with no recorded starts contributes nothing to the denominator.
 

@@ -23,6 +23,16 @@ class OutageReliabilityTests(unittest.TestCase):
         self.assertEqual(outageCost.stats(outages.iloc[:1], 300, 1_000_000), (0.00012, 0, 60, 1, 0))
         self.assertEqual(outageCost.stats(outages.iloc[1:], 300, 100), (0, 0, 0, 1, 0.01))
 
+    def test_overlapping_faults_count_one_interruption_per_meter(self):
+        outages = pd.DataFrame([
+            ('2024-01-01 00:30', '2024-01-01 01:30', 'A'),
+            ('2024-01-01 00:00', '2024-01-01 01:00', 'A B B'),
+            ('2024-01-01 00:40', '2024-01-01 00:41', 'A'),
+            ('2024-01-01 02:00', '2024-01-01 02:01', 'A'),
+        ], columns=['Start', 'Finish', 'Meters Affected'])
+        # A lost service for 90 minutes and B for 60. Only the separate event is momentary.
+        self.assertEqual(outageCost.stats(outages, 300, 2), (75, 1, 75, 0.99986, 0.5))
+
     def test_leap_year_availability_and_invalid_inputs(self):
         outages = pd.DataFrame([{'Start': '2024-01-01', 'Finish': '2024-07-02', 'Meters Affected': 3}])
         self.assertEqual(outageCost.stats(outages, 1, 1), (263520, 1, 263520, 0.5, 0))
