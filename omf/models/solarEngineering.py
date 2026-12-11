@@ -40,6 +40,17 @@ def _timestamps(data):
 	return data.get('# timestamp') or data.get('# property.. timestamp', [])
 
 
+def _atTimes(filename, data, values, stamps):
+	times = _timestamps(data)
+	if times == stamps and len(values) == len(stamps):
+		return values
+	readings = dict(zip(times, values))
+	try:
+		return [readings[stamp] for stamp in stamps]
+	except KeyError as exc:
+		raise ValueError(f'{filename} is missing the reading for {exc.args[0]}.') from exc
+
+
 def _consumption(recorders, steps):
 	"""Align signed real watts to substation samples, which can start one interval late."""
 	swing = next((data for name, data in recorders.items()
@@ -67,16 +78,29 @@ def _consumption(recorders, steps):
 			watts = vecSum(*(data[f'sum(power_losses_{p}.real)'] for p in 'ABC'))
 		else:
 			continue
-		times = _timestamps(data)
-		if times != stamps or len(watts) != len(stamps):
-			readings = dict(zip(times, watts))
-			try:
-				watts = [readings[stamp] for stamp in stamps]
-			except KeyError as exc:
-				raise ValueError(f'{filename} is missing the reading for {exc.args[0]}.') from exc
-		totals[key] = vecSum(totals[key], watts)
+		totals[key] = vecSum(totals[key], _atTimes(filename, data, watts, stamps))
 	totals['timeStamps'] = stamps
 	return totals
+
+
+def _powerFactors(recorders, consumption, subData):
+	"""The swing meter omits branches that terminate at the swing bus."""
+	branches = {name: data for name, data in recorders.items()
+		if name.startswith('SwingKids_') and name.endswith('.csv')}
+	if any('sum(power_out.real)' in data for data in branches.values()):
+		stamps = consumption['timeStamps']
+		varsByBranch = [_atTimes(name, data, feeder.swingPower(data, 'imag'), stamps)
+			for name, data in branches.items()]
+		factors = {}
+		for stamp, watts, reactive in zip(stamps, consumption['Power'], vecSum(*varsByBranch)):
+			apparent = math.hypot(watts, reactive)
+			factors[stamp] = abs(watts) / apparent if apparent else None
+		return [factors.get(row[0]) for row in subData]
+	factors = []
+	for row in subData:
+		apparent = stringToMag(row[3])
+		factors.append(abs(float(row[2])) / apparent if apparent else None)
+	return factors
 
 
 def _lineColors(graph, rawOut, step):
@@ -260,10 +284,7 @@ def work(modelDir, inputDict):
 	outData['swingTimestamps'] = stamps
 	outData['swingVoltage'] = [stringToMag(row[1]) for row in subData]
 	outData['downlineNodeVolts'] = [stringToMag(row[1]) for row in downData]
-	outData['powerFactors'] = []
-	for row in subData:
-		apparent = stringToMag(row[3])
-		outData['powerFactors'].append(abs(float(row[2])) / apparent if apparent else None)
+	outData['powerFactors'] = _powerFactors(rawOut, outData['Consumption'], subData)
 	# If there is a var volt system, find the min and max voltage for a band
 	minVoltBand = []
 	maxVoltBand = []

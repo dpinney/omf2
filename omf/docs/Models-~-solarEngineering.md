@@ -73,7 +73,7 @@ All three show signed real power. Reactive power does not contribute to the ener
 
 **Transmission Voltage.** Phase A voltage magnitude at the swing bus (V). If the feeder has a volt-var controller, a second line shows the phase A voltage at the controller's measurement node ("First Node after Regulator"). Dashed lines mark the controller's minimum and maximum voltages.
 
-**Substation Power Factor.** |real power| / |apparent power| at the swing bus, on a 0 to 1 scale. A gap indicates zero apparent power, where power factor is undefined.
+**Substation Power Factor.** |real power| / |apparent power| at the swing bus, on a 0 to 1 scale. For links that terminate at the swing bus, the model sums signed real and reactive power at every substation link terminal before calculating the ratio. A gap indicates zero apparent power or a timestamp before the branch collectors started.
 
 **Energy Balance.** Two stacked bars:
 
@@ -132,7 +132,7 @@ The still below is from an earlier version without line coloring.
    - collectors measuring power at the swing-bus terminal of each connected link, regardless of link orientation;
    - a recorder at the swing bus (phase A voltage, real power and apparent power);
    - a recorder at the volt-var controller's measurement node, if the feeder has a controller;
-   - hourly group recorders of node, triplex node and triplex meter voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
+   - hourly group recorders of primary and triplex node, meter and load voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.
 3. **Clock.** The simulation runs from the start date for Simulation Length steps. All recorders and collectors use the step size (3,600 s for hours, 60 s for minutes). The map's group recorders always record hourly.
 4. **Power flow.** GridLAB-D runs the feeder with its attachments: the example feeder's three phase-voltage player files and `schedules.glm`. If GridLAB-D produces no voltage output, the run stops and shows GridLAB-D's error log.
 5. **Power, losses and DG.** Sum the real components of the substation, inverter and loss recorders across their phases and devices. GridLAB-D records current into each turbine, so its generation is −Re(V × conj(I)) summed across phases. The model aligns inverter, turbine and loss readings to substation sample times before calculating the energy balance. The substation collector can start one interval after the swing voltage recorder.

@@ -36,6 +36,22 @@ class SolarRecorderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Inverter_a.csv.*t2'):
             model._consumption(records, 2)
 
+    def test_power_factor_sums_mixed_branch_directions_at_the_meter_time(self):
+        records = {
+            'SwingKids_lineReverse.csv': {'# property.. timestamp': ['t1', 't2', 't3'],
+                                          'sum(power_out.real)': [-2, 4, 0],
+                                          'sum(power_out.imag)': [-7, -4, 0]},
+            'SwingKids_switch.csv': {'# timestamp': ['t0', 't1', 't2', 't3'],
+                                     'sum(power_in.real)': [10, 1, 1, 0],
+                                     'sum(power_in.imag)': [10, -3, 0, 0]},
+        }
+        meter = [[stamp, 120, 4, 5] for stamp in ['t0', 't1', 't2', 't3']]
+        power = model._consumption(records, 3)
+        self.assertEqual(model._powerFactors(records, power, meter), [None, 0.6, 0.6, None])
+        del records['SwingKids_lineReverse.csv']
+        self.assertEqual(model._powerFactors(records, model._consumption(records, 3), meter),
+                         [0.8] * 4)
+
     def test_underground_only_and_reverse_flow(self):
         graph = nx.Graph()
         graph.add_edge('x', 'y', object='underground_line', name='cable_A')

@@ -340,14 +340,15 @@ def groupSwingKids(tree):
 			}
 
 
-def swingPower(readings):
-	"""Signed real watts supplied to the feeder. GridLAB-D directs power from 'from' to 'to'."""
-	if 'sum(power_out.real)' not in readings:
-		return readings['sum(power_in.real)']
-	outgoing = readings['sum(power_out.real)']
-	if 'sum(power_in.real)' in readings:
-		return [pin - pout for pin, pout in zip(readings['sum(power_in.real)'], outgoing)]
-	return [-pout for pout in outgoing]
+def swingPower(readings, component='real'):
+	"""Signed watts (real) or vars (imag) supplied at the substation terminals."""
+	source = f'sum(power_in.{component})'
+	destination = f'sum(power_out.{component})'
+	if destination not in readings:
+		return readings[source]
+	if source in readings:
+		return [pin - pout for pin, pout in zip(readings[source], readings[destination])]
+	return [-pout for pout in readings[destination]]
 
 
 def inverterPower(readings):
