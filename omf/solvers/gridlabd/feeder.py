@@ -635,6 +635,8 @@ def _parseTokenList(tokenList):
 		# Pop, then keep going until we have a full token (i.e. 'object house', not just 'object')
 		fullToken = []
 		while fullToken == [] or fullToken[-1] not in ['{',';','}']:
+			if not tokens:
+				raise ValueError(f'Incomplete GLM statement starting with {fullToken[0]!r}.')
 			fullToken.append(tokens.popleft())
 		# Work with what we've collected.
 		if fullToken[-1] == ';':
@@ -654,9 +656,17 @@ def _parseTokenList(tokenList):
 			except:
 				pass
 		elif fullToken[0] == 'schedule':
-			# Special code for those ugly schedule objects:
-			while fullToken[-1] not in ['}']:
-				fullToken.append(tokens.popleft())
+			# A schedule can group its seasonal and weekday rules in inner blocks.
+			depth = 1
+			while depth:
+				if not tokens:
+					raise ValueError(f'Unclosed GLM schedule {fullToken[1]!r}.')
+				token = tokens.popleft()
+				fullToken.append(token)
+				if token == '{':
+					depth += 1
+				elif token == '}':
+					depth -= 1
 			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':
