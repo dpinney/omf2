@@ -1455,6 +1455,17 @@ def new(modelDir):
 		return False
 	return creationCode
 
+def _tests():
+	"""Trace a load across a switch and a reversed line without calling census services."""
+	omd = {'tree': {
+		'1': {'object': 'load', 'name': 'house', 'parent': 'end'},
+		'2': {'from': 'end', 'to': 'tap', 'length': '0.5', 'units': 'mi'},
+		'3': {'from': 'source', 'to': 'tap', 'switch': 'yes', 'length': '1', 'units': 'ft'},
+		'4': {'from': 'source', 'to': 'end', 'enabled': 'no'}}}
+	sections, distances, count = runSections(None, omd)
+	assert count == 2 and sections['source'] != sections['tap']
+	assert sections['tap'] == sections['house'] and distances['house'] == 2641
+
 @neoMetaModel_test_setup
 def tests():
 	# Location

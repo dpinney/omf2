@@ -83,6 +83,7 @@ def _solveOutage(modelDir, tree, line):
 	line['enabled'] = 'false'
 	opendss.dssConvert.treeToDss(tree, circuit)
 	cwd = os.getcwd()
+	dataPath = opendss.dss.Basic.DataPath()
 	try:
 		for command in ('clear', f'set datapath="{modelDir}"', f'redirect "{circuit}"', 'calcvoltagebases', 'solve'):
 			opendss.runDssCommand(command, strict=True)
@@ -93,6 +94,8 @@ def _solveOutage(modelDir, tree, line):
 			raise ValueError('OpenDSS did not disable the selected line.')
 		opendss.runDssCommand(f'export voltages "{modelDir / "voltages.csv"}"', strict=True)
 	finally:
+		# The engine retains its export directory independently of the process cwd.
+		opendss.dss.Basic.DataPath(dataPath if os.path.isdir(dataPath) else cwd)
 		os.chdir(cwd)
 
 
@@ -188,6 +191,22 @@ def new(modelDir):
 	except:
 		return False
 	return creationCode
+
+def _tests():
+	"""Exercise a matched outage and then the unmatched example in the same folder."""
+	with tempfile.TemporaryDirectory() as tmp:
+		folder = Path(tmp) / modelName
+		new(folder)
+		inputs = json.loads((folder / 'allInputData.json').read_text())
+		(folder / 'matched.csv').write_text('component_name,component_type,cause_of_outage\nl_1001_1002,line,tree\n')
+		result = work(folder, dict(inputs, outageDataFileName='matched.csv'))
+		assert Path(opendss.dss.Basic.DataPath()).resolve() != folder.resolve()
+		assert result['outageSolved'] and (folder / 'voltages.csv').stat().st_size
+		costs = {row['mitigation_id']: row['cost'] for row in result['mitigation_costs']['items']}
+		assert costs == {'undergrounding': 2967 * 15, 'vegetation_clearance': 2967 * 5, 'recloser': 10000}
+		result = work(folder, inputs)
+		assert not result['outageSolved'] and all(row['cost'] is None for row in result['mitigation_costs']['items'])
+		assert not (folder / 'voltages.csv').exists() and not (folder / 'outage_circuit.dss').exists()
 
 def _runModel():
 	"""

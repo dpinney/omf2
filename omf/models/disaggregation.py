@@ -203,7 +203,7 @@ def convertTestData(modelDir, data, outputFilename):
 	df = pd.DataFrame({('power', 'apparent'): watts}, dtype=float)
 	df.columns.set_names(LEVEL_NAMES, inplace=True)
 	df.index = pd.to_datetime(timeStamps, format='%Y-%m-%d %H:%M:%S', exact=False, utc=True)
-	df = df.tz_convert('US/Eastern')
+	df = df.tz_convert('America/New_York')
 	df = df.sort_index()
 	key = Key(building=1, meter=1)
 	store.put(str(key), df)
@@ -306,7 +306,7 @@ def convertTrainData(modelDir, data, outputFilename):
 		df = pd.DataFrame({('power', 'apparent'): wattsAll}, dtype=float)
 		df.index = pd.to_datetime(timeAll, format='%Y-%m-%d %H:%M:%S', exact=False, utc=True)
 		df.columns.set_names(LEVEL_NAMES, inplace=True)
-		df = df.tz_convert('US/Eastern')
+		df = df.tz_convert('America/New_York')
 		df = df.sort_index()
 
 		if index == meterIndex:
@@ -388,6 +388,27 @@ def new(modelDir):
 	}
 	
 	return __neoMetaModel__.new(modelDir, defaultInputs)
+
+def _tests():
+	"""Check the installer hint and CSV conversion without a NILMTK installation."""
+	from unittest.mock import Mock, patch
+	with tempfile.TemporaryDirectory() as folder:
+		with patch(__name__ + '.DataSet', None), np.testing.assert_raises_regex(Exception, 'nilmtkUbuntuInstall.txt'):
+			work(folder, {})
+		store = Mock()
+		with patch.multiple(sys.modules[__name__], create=True, get_datastore=Mock(return_value=store),
+				Key=lambda building, meter: meter, LEVEL_NAMES=['physical_quantity', 'type'], save_yaml_to_datastore=Mock()):
+			data = ('60\n2024-01-01 00:01:00,20,meter\n2024-01-01 00:00:00,50,meter\n'
+				'2024-01-01 00:00:00,30,lamp\n')
+			convertTrainData(folder, data, pJoin(folder, 'train.h5'))
+			meters = {key: frame for (key, frame), _ in store.put.call_args_list}
+			assert meters['1'].iloc[:, 0].tolist() == [50, 20]
+			assert meters['2'].iloc[:, 0].tolist() == [30, 0], 'Unused appliances draw zero.'
+			assert meters['1'].index.equals(meters['2'].index)
+			assert meters['1'].index[0].hour == 19
+			convertTestData(folder, '60\n2024-01-01 00:00:00,50\n', pJoin(folder, 'test.h5'))
+			assert store.put.call_args.args[1].index[0] == meters['1'].index[0]
+			assert store.close.call_count == 2
 
 def _debugging():
 	"""

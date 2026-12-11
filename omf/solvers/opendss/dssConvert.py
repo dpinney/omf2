@@ -183,17 +183,23 @@ def _dss_to_clean_via_save_toBeTested(dss_file, clean_out_path, add_pf_syntax=Tr
 	Updated function for OpenDSS v1.7.4 which does everything differently from earlier versions...
 	Converts raw OpenDSS circuit definition files to the *.clean.dss syntax required by OMF.
 	This version uses the opendss save functionality to better preserve dss syntax.'''
-	# Execute opendss's save command reliably on a circuit. opendssdirect fails at this.
-	import os, re, shutil, subprocess
-	dirname = os.path.dirname(dss_file)
+	import shutil, subprocess, sys
+	dirname = os.path.dirname(os.path.abspath(dss_file))
 	shutil.rmtree(f'{dirname}/SAVED_DSS', ignore_errors=True)
-	# Make a dss file that can reliably save a dang circuit.
-	contents = open(dss_file,'r').read()
-	contents += '\nsave circuit dir=SAVED_DSS'
+	with open(dss_file) as source:
+		contents = source.read()
 	with open(f'{dirname}/saver.dss','w') as saver_file:
-		saver_file.write(contents)
-	# Run that saver file.
-	subprocess.run(['opendsscmd', 'saver.dss'], cwd=dirname)
+		saver_file.write(contents + '\nsave circuit dir=SAVED_DSS\n')
+	# Keep the active circuit and working directory isolated from the rest of OMF.
+	# OpenDSSDirect is installed with OMF, whereas opendsscmd requires a separate install.
+	# Import the solver outside the study directory, which can contain uploaded files.
+	subprocess.run([sys.executable, '-c',
+		'import os, sys, opendssdirect as dss\n'
+		'os.chdir(sys.argv[1])\n'
+		'dss.Basic.AllowDOScmd(False)\n'
+		'dss.Basic.AllowEditor(False)\n'
+		'dss.Text.Command("redirect saver.dss")', dirname],
+		cwd=os.path.dirname(__file__), check=True)
 	dss_folder_path = f'{dirname}/SAVED_DSS'
 	# Get the object file paths
 	ob_files = os.listdir(f'{dss_folder_path}')

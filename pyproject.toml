@@ -44,7 +44,7 @@ dependencies = [
   "scikit-learn>=0.23.0",
   "pyproj",
   "gunicorn",
-  "OpenDSSDirect.py[extras]",
+  "OpenDSSDirect.py[extras]==0.9.4",
   "seaborn",
   "pandapower>=3.1.2,<3.2",
   "PYPOWER>=5.1.18",
