@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode, quote
 import requests
 from dateutil.parser import parse as parse_dt
+from dateutil.tz import gettz, tzstr
 from omf.solvers.gridlabd import feeder
 import platform
 import pandas as pd
@@ -362,8 +363,14 @@ def attachHistoricalWeather(omd_path, year, station):
 	# USCRN reports m/s. GridLAB-D's weather CSV reader takes mph, as in its TMY2 recorder.
 	wind_speed = USCRNDataType(21, -99.00, flag_index=22, transformation_function=lambda x: round(x / 0.44704, 4))
 	subhourly_data_types = [wind_speed]
-	_write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_types)
-	start_date = dt.datetime(year, 1, 1)
+	with open(omd_path) as f:
+		tree = json.load(f)['tree']
+	zone_name = next((obj['timezone'] for obj in tree.values() if 'clock' in obj and obj.get('timezone')), 'UTC0')
+	# GridLAB-D spells POSIX offsets with an explicit plus. The zoneinfo
+	# names (e.g. PST8PDT) include historical daylight-saving transitions.
+	name = zone_name.strip("\"'")
+	zone = gettz(re.sub(r'(?<=[A-Z])\+(?=\d)', '', name)) or tzstr(name, posix_offset=True)
+	start_date = _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_types, zone)
 	_calibrate_omd(start_date, omd_path, csv_path)
 
 
@@ -397,7 +404,7 @@ def _calibrate_omd(start_date, omd_path, csv_path):
 	climate_name = "MyClimate"
 	tree[oldMax + 4] = {'object':'climate', 'name':climate_name, 'reader': weather_reader_name, 'tmyfile': csv_name}
 	# Set the time correctly. Modify certain objects in the feeder (e.g. recorder and clock)
-	feeder.adjustTime(tree, 240, 'hours', '{}-{}-{}'.format(start_date.year, start_date.month, start_date.day)) 
+	feeder.adjustTime(tree, 240, 'hours', start_date.strftime('%Y-%m-%d %H:%M:%S'))
 	omd["tree"] = tree
 	# Add the weather attachment
 	with open(csv_path, 'r') as f:
@@ -409,7 +416,7 @@ def _calibrate_omd(start_date, omd_path, csv_path):
 		json.dump(omd, f, indent=4)
 
 
-def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_types):
+def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_types, zone=dt.timezone.utc):
 	"""
 	Get data as .txt files from the USCRN server, process the data, and write the processed data to a CSV.
 
@@ -420,36 +427,54 @@ def _write_USCRN_csv(csv_path, year, station, hourly_data_types, subhourly_data_
 	:param station: the station to get USCRN data from
 	:type station: str
 	"""
-	# Get hourly data and process it
-	hourly_rows = _get_USCRN_data(year, station, "hourly")
-	if hourly_rows is None:
-		raise Exception("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
-	if hourly_data_types is not None:
-		hourly_processed_data = _extract_data(hourly_rows, hourly_data_types, is_subhourly_data=False)
-	else:
-		hourly_processed_data = None
-	# Get subhourly data and process it
-	subhourly_rows = _get_USCRN_data(year, station, "subhourly")
-	if subhourly_rows is None:
-		raise ValueError("Failed to get USCRN data for year \"{}\" and station \"{}\"".format(year, station))
-	if subhourly_data_types is not None:
-		subhourly_processed_data = _extract_data(subhourly_rows, subhourly_data_types, is_subhourly_data=True)
-	else:
-		subhourly_processed_data = None
-	# Merge the hourly and subhourly data
-	if hourly_processed_data is not None and subhourly_processed_data is not None:
-		all_data = _merge_hourly_subhourly(hourly_processed_data, subhourly_processed_data, 1, year)
-	else:
-		if hourly_processed_data is not None:
-			all_data = hourly_processed_data
-		elif subhourly_processed_data is not None:
-			all_data = subhourly_processed_data
-		else:
-			raise ValueError('There was no processed data to write to the CSV')
-	# Write the CSV
+	# NOAA labels both products at the end of the observation interval.
+	# Align them on interval starts before interpolating individual instruments.
+	utc = dt.timezone.utc
+	start = dt.datetime(int(year), 1, 1, tzinfo=zone).astimezone(utc).replace(tzinfo=None)
+	stop = dt.datetime(int(year) + 1, 1, 1, tzinfo=zone).astimezone(utc).replace(tzinfo=None)
+	streams = []
+	for frequency, minutes, fields in [('hourly', 60, hourly_data_types), ('subhourly', 5, subhourly_data_types)]:
+		if fields is None:
+			continue
+		step = dt.timedelta(minutes=minutes)
+		indexed = {}
+		# NOAA's archive files are UTC years. A local calendar year can
+		# require a few hours from the previous or following UTC archive.
+		for archive_year in range(start.year, (stop - step).year + 1):
+			rows = _get_USCRN_data(archive_year, station, frequency) or []
+			for row in rows:
+				stamp = dt.datetime.strptime(row[1] + row[2].zfill(4), '%Y%m%d%H%M') - step
+				if start <= stamp < stop:
+					indexed[stamp] = row
+		if not indexed:
+			raise ValueError(f"No {frequency} USCRN data for {station} in {year}.")
+		streams.append((indexed, step, fields))
+	if not streams:
+		raise ValueError('There was no processed data to write to the CSV')
+	# Restrict the export to hours for which both products have coverage.
+	first = max(min(records).replace(minute=0) for records, _, _ in streams)
+	last = min(max(records).replace(minute=0) for records, _, _ in streams)
+	if last < first:
+		raise ValueError("The USCRN observation periods do not overlap.")
+	end = last + dt.timedelta(hours=1)
+	processed = []
+	for records, step, fields in streams:
+		# Absent rows follow the same interpolation as NOAA's flagged missing readings.
+		missing = [0] * len(next(iter(records.values())))
+		for field in fields:
+			missing[field.data_index] = field.missing_data_value
+		rows = []
+		stamp = first
+		while stamp < end:
+			row = records.get(stamp)
+			rows.append(row if row is not None else missing.copy())
+			stamp += step
+		processed.append(_extract_data(rows, fields, is_subhourly_data=step < dt.timedelta(hours=1)))
+	all_data = (_merge_hourly_subhourly(*processed, 1, start_date=first, zone=zone)
+		if len(processed) == 2 else processed[0])
 	with open(csv_path, 'w', newline='') as f:
-		writer = csv.writer(f)
-		writer.writerows(all_data)
+		csv.writer(f).writerows(all_data)
+	return first.replace(tzinfo=utc).astimezone(zone)
 
 
 def _get_USCRN_data(year, station, frequency):
@@ -465,7 +490,8 @@ def _get_USCRN_data(year, station, frequency):
 	r = requests.get(url)
 	if r.status_code == 404:
 		return
-	return [re.split("\s+", line) for line in r.text.splitlines()]
+	r.raise_for_status()
+	return [line.split() for line in r.text.splitlines() if line.strip()]
 
 
 def _str_to_num(data):
@@ -576,7 +602,7 @@ def _celsius_to_fahrenheit(c):
 	return c * 9 / 5 + 32
 
 
-def _merge_hourly_subhourly(hourly, subhourly, insert_idx, year=None):
+def _merge_hourly_subhourly(hourly, subhourly, insert_idx, year=None, start_date=None, zone=dt.timezone.utc):
 	"""
 	Merge the hourly and subhourly USCRN data into a single list of lists and add datetimes and add a header row for GridLAB-D. 
 
@@ -595,19 +621,20 @@ def _merge_hourly_subhourly(hourly, subhourly, insert_idx, year=None):
 	merged_rows = [
 		["temperature", "wind_speed", "humidity", "solar_dir", "solar_diff", "solar_global"]
 	]
-	if year is None:
-		year = 2000 if len(hourly) == 8784 else 2001
-	start_date = dt.datetime(int(year), 1, 1)
+	if start_date is None:
+		if year is None:
+			year = 2000 if len(hourly) == 8784 else 2001
+		start_date = dt.datetime(int(year), 1, 1)
 	hour = dt.timedelta(hours=1)
-	for i in range(len(hourly)):
-		date = start_date + hour * i
-		gridlabd_date = '{}:{}:{}:{}:{}'.format(date.month, date.day, date.hour, date.minute, date.second)
-		row = [gridlabd_date]
-		for j in range(len(hourly[i])):
-			if insert_idx == j:
-				row.extend(subhourly[i])
-			row.append(hourly[i][j])			
-		merged_rows.append(row)
+	for i, (observations, wind) in enumerate(zip(hourly, subhourly)):
+		date = (start_date + hour * i).replace(tzinfo=dt.timezone.utc).astimezone(zone)
+		label = f'{date.month}:{date.day}:{date.hour}:{date.minute}:{date.second}'
+		values = observations[:insert_idx] + wind + observations[insert_idx:]
+		if label == merged_rows[-1][0]:
+			# csv_reader has no UTC offset field for the repeated fall-back hour.
+			# Use both measurements in that local slot.
+			values = [(a + b) / 2 for a, b in zip(merged_rows.pop()[1:], values)]
+		merged_rows.append([label, *values])
 	return merged_rows
 
 

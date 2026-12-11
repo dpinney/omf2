@@ -1,4 +1,7 @@
+import csv
+import json
 import tempfile
+from datetime import datetime, timedelta
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +51,65 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(weather._extract_data([[-1, 50], [10, -1]], fields), [[10, 50], [10, 50]])
         with self.assertRaisesRegex(ValueError, 'column 2'):
             weather._extract_data([[10, -1], [20, -1]], fields)
+
+    def test_feeder_weather_aligns_wind_and_temperature_after_missing_rows(self):
+        start = datetime(2020, 2, 28, 23)
+        def station_data(year, station, frequency):
+            hourly = frequency == 'hourly'
+            step = timedelta(minutes=60 if hourly else 5)
+            rows = []
+            for i in range(4 if hourly else 48):
+                if i == (2 if hourly else 3):
+                    continue
+                day, clock = (start + (i + 1) * step).strftime('%Y%m%d %H%M').split()
+                row = ['23907', day, clock, day, clock] + ['0'] * 33
+                if hourly:
+                    row[8], row[26] = str(10 * i), '50'
+                else:
+                    row[21] = str(i // 12 + 1)
+                rows.append(row)
+            return rows
+
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = Path(folder, 'f.omd')
+            feeder.write_text(json.dumps({'tree': {'1': {'clock': 'clock', 'timezone': 'UTC0'}}}))
+            with patch.object(weather, '_get_USCRN_data', side_effect=station_data):
+                weather.attachHistoricalWeather(str(feeder), 2020, 'station')
+            result = json.loads(feeder.read_text())
+            rows = list(csv.reader(result['attachments']['uscrn-weather-data.csv'].splitlines()))[1:]
+        self.assertEqual(result['tree']['1']['starttime'], "'2020-02-28 23:00:00'")
+        self.assertEqual([r[0] for r in rows], ['2:28:23:0:0', '2:29:0:0:0', '2:29:1:0:0', '2:29:2:0:0'])
+        self.assertEqual([float(r[1]) for r in rows], [32, 50, 68, 86])
+        for i, row in enumerate(rows):
+            self.assertAlmostEqual(float(row[2]), (i + 1) / 0.44704, places=4)
+
+    def test_feeder_weather_includes_the_last_local_evening_from_next_utc_archive(self):
+        start = datetime(2020, 12, 31, 22)
+        def station_data(year, station, frequency):
+            step = 60 if frequency == 'hourly' else 5
+            rows = []
+            for minute in range(0, 11 * 60, step):
+                stamp = start + timedelta(minutes=minute)
+                if stamp.year != year:
+                    continue
+                end = stamp + timedelta(minutes=step)
+                day, clock = end.strftime('%Y%m%d %H%M').split()
+                local_day, local_clock = (end - timedelta(hours=8)).strftime('%Y%m%d %H%M').split()
+                row = ['23907', day, clock, local_day, local_clock] + ['0'] * 33
+                row[8], row[21] = str(minute // 60), '3'
+                rows.append(row)
+            return rows
+
+        with tempfile.TemporaryDirectory() as folder:
+            feeder = Path(folder, 'f.omd')
+            feeder.write_text(json.dumps({'tree': {'1': {'clock': 'clock', 'timezone': 'PST+8PDT'}}}))
+            with patch.object(weather, '_get_USCRN_data', side_effect=station_data):
+                weather.attachHistoricalWeather(str(feeder), 2020, 'station')
+            result = json.loads(feeder.read_text())
+            rows = list(csv.reader(result['attachments']['uscrn-weather-data.csv'].splitlines()))[1:]
+        self.assertEqual(result['tree']['1']['starttime'], "'2020-12-31 14:00:00'")
+        self.assertEqual([row[0] for row in rows], [f'12:31:{h}:0:0' for h in range(14, 24)])
+        self.assertEqual(float(rows[-1][1]), 48.2)
 
     def test_uscrn_preserves_utc_hour_endings_and_gaps(self):
         payload = """12345 20200229 0100 20200228 1900 2.2 -98.08 30.62 1 2 3 4 5 500 0
