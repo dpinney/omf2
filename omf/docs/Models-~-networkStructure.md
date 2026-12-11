@@ -24,7 +24,7 @@ All inputs are under **Model Specifications**.
 
 | Input | Default | Units | Description |
 |---|---|---|---|
-| Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | Check the endpoints of underground, overhead and triplex lines, switches, reclosers, transformers, regulators and fuses. |
+| Feeder (`feederName1`, Open Editor button) | ieee37nodeFaultTester | - | Check the endpoints of underground, overhead and triplex lines, switches, reclosers, sectionalizers, transformers, series reactors, regulators and fuses. |
 | Voltage Data (.csv file) (stored as `input_voltage.csv`, named in `voltageDataFileName`; name shown in `voltageFileName`) | smartswitch_volt1.csv | volts | One complex voltage per phase for each node of the feeder. Format below. |
 | Training Data (.csv file) (stored as `input_training.csv`, named in `trainingDataFileName`; name shown in `trainingFileName`) | smartswitch_training.csv | - | List of feeder and voltage files on the server to train the SVM. Format below. Read only when Use Support Vector Machine? is Yes. |
 | Use Distance? (`useDist`) | Yes (`True`) | - | Build a spanning tree from the longitude and latitude of each endpoint. |
@@ -38,7 +38,7 @@ All inputs are under **Model Specifications**.
 - `node_name`: the node's name exactly as in the feeder.
 - `voltA_real`, `voltA_imag`, `voltB_real`, `voltB_imag`, `voltC_real`, `voltC_imag`: real and imaginary parts of each phase voltage, in volts. Use 0.0 for phases a node does not have.
 
-The leading index column in the example is optional. The model ignores extra rows for nodes outside the network. Missing or duplicate endpoint readings and nonfinite phase values stop the run. Voltage data is only required for voltage analysis.
+The leading index column in the example is optional. Raw GridLAB-D `voltdump` files can include leading `#` metadata lines. For numbered objects, the model resolves `class:id` references to the object's explicit name. Use named nodes when running GridLAB-D because its internal numbering for unnamed nodes can differ from the input file. The model ignores extra rows for nodes outside the network. Missing or duplicate endpoint readings and nonfinite phase values stop the run. Voltage data is only required for voltage analysis.
 
 ```
 ,node_name,voltA_real,voltA_imag,voltB_real,voltB_imag,voltC_real,voltC_imag
