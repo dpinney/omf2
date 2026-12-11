@@ -1,11 +1,13 @@
 import json
+import multiprocessing
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching
+from omf import web
+from omf.models import __neoMetaModel__ as lifecycle, modelSkeleton, smartSwitching, voltageDrop
 
 
 class ModelLifecycleTests(unittest.TestCase):
@@ -19,6 +21,31 @@ class ModelLifecycleTests(unittest.TestCase):
         self.ppid = self.model / 'PPID.txt'
         self.pid = os.getpid() + 1
         self.inputs.write_text('{"modelType":"modelSkeleton","input1":"2","input2":"3"}')
+
+    def test_development_server_starts_a_fresh_opendss_worker(self):
+        folder = self.model / 'study'
+        self.assertTrue(voltageDrop.new(str(folder), rezSqIn='25'))
+        self.assertEqual(lifecycle._workerContext(), multiprocessing.get_context())
+        with web.app.test_request_context(environ_overrides={'werkzeug.socket': object()}):
+            self.assertEqual(lifecycle._workerContext().get_start_method(), 'spawn')
+            process = lifecycle.run(str(folder))
+        process.join(timeout=90)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            self.fail('OpenDSS worker did not finish')
+        self.assertEqual(process.exitcode, 0)
+        self.assertFalse((folder / 'PPID.txt').exists())
+        self.assertTrue(json.loads((folder / 'allOutputData.json').read_text())['voltageDrop'])
+
+    def test_failed_marker_write_stops_the_worker(self):
+        with patch.object(web, 'locked_open', side_effect=PermissionError), \
+                patch.object(lifecycle._workerContext(), 'Process') as factory:
+            with self.assertRaises(PermissionError):
+                lifecycle.run(self.model)
+        worker = factory.return_value
+        worker.terminate.assert_called_once()
+        worker.join.assert_called_once()
 
     def test_single_feeder_study_validates_the_selected_circuit(self):
         (self.model / 'retired.omd').write_text('{"syntax":"DSS","tree":{}}')

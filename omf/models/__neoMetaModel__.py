@@ -171,25 +171,40 @@ def heavyProcessing(modelDir, test_mode=False):
 
 def _runBackground(modelDir, ready):
 	"""Let the parent close the PID file before the worker can remove it."""
-	if ready.wait(timeout=180):
-		heavyProcessing(modelDir)
+	with ready:
+		if not ready.poll(180):
+			return
+		ready.recv_bytes()
+	heavyProcessing(modelDir)
+
+
+def _workerContext():
+	"""Start fresh on Flask's development server to avoid forking OpenDSS from a request thread."""
+	if web.has_request_context() and 'werkzeug.socket' in web.request.environ:
+		return multiprocessing.get_context('spawn')
+	return multiprocessing.get_context()
 
 
 def run(modelDir):
 	''' Run the model in a separate process. web.py calls this to run the model.
 	This function will return fast, but results take a while to hit the file system.'''
-	ready = multiprocessing.Event()
-	backProc = multiprocessing.Process(target=_runBackground, args=(modelDir, ready))
-	backProc.start()
-	try:
-		with web.locked_open(pJoin(modelDir, "PPID.txt"), "w") as pPidFile:
-			pPidFile.write(str(backProc.pid))
-	except BaseException:
-		backProc.terminate()
-		backProc.join()
-		raise
-	ready.set()
+	ctx = _workerContext()
+	# A spawned worker can start after run() returns and the parent has released
+	# an Event's named semaphore. A pipe keeps the start signal queued for it.
+	ready, signal = ctx.Pipe(duplex=False)
+	with ready, signal:
+		backProc = ctx.Process(target=_runBackground, args=(modelDir, ready))
+		backProc.start()
+		try:
+			with web.locked_open(pJoin(modelDir, "PPID.txt"), "w") as pPidFile:
+				pPidFile.write(str(backProc.pid))
+			signal.send_bytes(b'')
+		except BaseException:
+			backProc.terminate()
+			backProc.join()
+			raise
 	print("SENT TO BACKGROUND", modelDir)
+	return backProc
 
 def runForeground(modelDir):
 	''' Run all model work immediately in the same thread. '''
