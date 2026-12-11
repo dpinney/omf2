@@ -270,8 +270,9 @@ def work(modelDir, inputDict):
 	outData["fuelCostCalcHtml"] = fuelCostHtml
 
 	# run and display voltage drop image and protective device status table
-	voltPlotChart = voltageDrop.drawPlot(
+	voltPlotChart, baseStates = voltageDrop.drawPlot(
 		pJoin(modelDir, feederName + ".omd"),
+		returnDeviceStates=True,
 		neatoLayout=neato,
 		edgeCol="PercentOfRating",
 		nodeCol="perUnitVoltage",
@@ -285,7 +286,7 @@ def work(modelDir, inputDict):
 	voltPlotChart.savefig(pJoin(modelDir, "output.png"))
 	with open(pJoin(modelDir, "output.png"), "rb") as inFile:
 		outData["voltageDrop"] = base64.standard_b64encode(inFile.read()).decode('ascii')
-	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"))
+	protDevTable = voltageDrop.drawTable(pJoin(modelDir, feederName + ".omd"), baseStates)
 	with open(pJoin(modelDir, "statusTable.html"), "w") as tabFile:
 		tabFile.write(protDevTable)
 	outData['protDevTableHtml'] = protDevTable
@@ -297,10 +298,10 @@ def work(modelDir, inputDict):
 		path = pJoin(modelDir, EV_LOAD_FEEDER)
 		with open(path, "w") as dest:
 			json.dump(snapshot, dest)
-		chart = voltageDrop.drawPlot(path, neatoLayout=neato, edgeCol="PercentOfRating",
+		chart, final = voltageDrop.drawPlot(path, returnDeviceStates=True, neatoLayout=neato, edgeCol="PercentOfRating",
 			nodeCol="perUnitVoltage", nodeLabs="Load", scaleMin=.9, scaleMax=1.1,
 			rezSqIn=225, workDir=modelDir, loadLoc=site)
-		return chart, voltageDrop.drawTable(path)
+		return chart, voltageDrop.drawTable(path, final)
 
 	# run and display voltage drop image and protective device status table with updated glm where the node with the specified load name is changed to the max value
 	loadVoltPlotChart, loadProtDevTable = voltplot_protdev(max_value=maxLoadValue, load_name=loadNameValue)

@@ -351,10 +351,41 @@ def _livePhases(tree):
 				stack.append(other)
 	return live
 
-def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None):
+def _solvedDeviceStates(path, devices):
+	"""Read final device states from the GridLAB-D XML savefile after protection operated."""
+	# A recorder can sample before a fuse opens and never sample again when the
+	# feeder's minimum timestep exceeds the snapshot. The savefile runs at exit.
+	# GridLAB-D 4 writes raw names (including unescaped '&') in one tag per line.
+	# Its GLM savefile omits inherited fields such as sectionalizer phase states.
+	states = {}
+	startTags = {f'<{kind}>': kind for kind in PROT_DEVICES}
+	kind = None
+	with path.open(errors='replace') as dump:
+		for line in dump:
+			tag = line.strip()
+			if tag in startTags:
+				kind = startTags[tag]
+				fields = {}
+			elif kind and tag == f'</{kind}>':
+				name = fields.get('name')
+				if name in devices:
+					suffix = 'status' if kind == 'fuse' else 'state'
+					states[name] = {p: fields.get(f'phase_{p}_{suffix}') for p in devices[name]}
+				kind = None
+			elif kind:
+				match = re.fullmatch(r'<(name|phase_[ABC]_(?:status|state))>(.*)</\1>', tag)
+				if match:
+					fields[match[1]] = match[2]
+	for name, phases in devices.items():
+		if name not in states or any(not states[name][p] for p in phases):
+			raise RuntimeError(f'GridLAB-D did not save the final phase states of {name}.')
+	return states
+
+
+def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None, returnDeviceStates=False):
 	''' Run GridLAB-D on the GridLAB-D .glm file or OMF .omd file at path, in workDir or a temp dir when it's None, and draw the voltage drop
 	on it with drawMap, whose arguments the others are. phaseBalance and evInterconnection draw their feeders with it. The run covers 20 seconds
-	from 2000-01-01 0:00:00 without schedules or weather, and leaves voltDump.csv and currDump.csv in workDir. Returns a matplotlib object. '''
+	from 2000-01-01 0:00:00 without schedules or weather, and leaves voltDump.csv and currDump.csv in workDir. Returns the chart or, with returnDeviceStates, the chart and final protective device states. '''
 	tree, attachments = _readFeeder(path)
 	for key in list(tree):
 		if _isWeather(tree[key]):
@@ -366,7 +397,19 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 	# EV studies reuse the same directory across scenarios. Require both
 	# measurements from this solve, even if an earlier one succeeded.
 	folder = contextlib.nullcontext(workDir) if workDir else tempfile.TemporaryDirectory()
-	with folder as directory:
+	with folder as directory, contextlib.ExitStack() as cleanup:
+		if returnDeviceStates:
+			normalized = _gridlabNames(tree)
+			for key, ob in normalized.items():
+				if ob.get('object') in PROT_DEVICES:
+					tree[key].setdefault('name', ob.get('name', f"{ob['object']}_{key}"))
+			devices = _protDevStates(normalized)[1]
+			if devices:
+				# Each solve has a private dump. Keep it out of the model's raw downloads.
+				with tempfile.NamedTemporaryFile(dir=directory, suffix='.xml', delete=False) as tmp:
+					dump = Path(tmp.name)
+				cleanup.callback(dump.unlink, missing_ok=True)
+				tree[feeder.getMaxKey(tree) + 1] = {'#set': 'savefile=' + dump.name}
 		voltageFile = Path(directory, 'voltDump.csv')
 		currentFile = Path(directory, 'currDump.csv')
 		voltageFile.unlink(missing_ok=True)
@@ -376,8 +419,13 @@ def drawPlot(path, workDir=None, neatoLayout=False, edgeLabs=None, nodeLabs=None
 		if any(marker in errors for marker in ('ERROR', 'FATAL', 'Traceback')) or not (voltageFile.is_file() and currentFile.is_file()):
 			raise RuntimeError('GridLAB-D failed to produce voltage and current dumps. ' + errors)
 		volts, currents = _readDump(voltageFile), _readDump(currentFile)
-	return drawMap(tree, volts, _nominalVolts(tree, volts), currents, _ratings(tree), _protDevStates(tree)[2], neatoLayout=neatoLayout,
+		if returnDeviceStates:
+			states = _solvedDeviceStates(dump, devices) if devices else {}
+		else:
+			states = _protDevStates(tree)[2]
+	chart = drawMap(tree, volts, _nominalVolts(tree, volts), currents, _ratings(tree), states, neatoLayout=neatoLayout,
 		edgeLabs=edgeLabs, nodeLabs=nodeLabs, edgeCol=edgeCol, nodeCol=nodeCol, customColormap=customColormap, scaleMin=scaleMin, scaleMax=scaleMax, rezSqIn=rezSqIn, loadLoc=loadLoc)
+	return (chart, states) if returnDeviceStates else chart
 
 def drawMap(tree, volts, bases, currents, ratings, states, neatoLayout=False, edgeLabs=None, nodeLabs=None, edgeCol=None, nodeCol=None, faultLoc=None, customColormap=False, scaleMin=None, scaleMax=None, rezSqIn=400, loadLoc=None):
 	''' Draw a color-coded map of the voltage drop on the feeder tree from its solved power flow, by object name:

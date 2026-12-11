@@ -99,6 +99,46 @@ class EVInterconnectionTests(unittest.TestCase):
         ev._applySitePeak(tree, 'site', 12000)
         self.assertAlmostEqual(measure(), 12000)
 
+    def test_saved_sectionalizer_phase_states_with_a_raw_ampersand(self):
+        from pathlib import Path
+        from omf.models import voltageDrop
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'snapshot.xml')
+            path.write_text("""<sectionalizer>
+                <name>east & west</name>
+                <phase_A_state>CLOSED</phase_A_state>
+                <phase_B_state>OPEN</phase_B_state>
+            </sectionalizer>""")
+            states = voltageDrop._solvedDeviceStates(path, {'east & west': 'AB'})
+            self.assertEqual(states, {'east & west': {'A': 'CLOSED', 'B': 'OPEN'}})
+            with self.assertRaisesRegex(RuntimeError, 'final phase states'):
+                voltageDrop._solvedDeviceStates(path, {'east & west': 'ABC'})
+
+    @unittest.skipUnless(shutil.which('gridlabd'), 'Requires GridLAB-D')
+    def test_ev_table_shows_the_fuse_operation_from_the_current_solve(self):
+        import json
+        from pathlib import Path
+        from omf.models import voltageDrop
+
+        tree = {
+            '0': dict(clock='clock', timezone='EST+5EDT'),
+            '1': dict(module='powerflow'),
+            '2': {'#set': 'minimum_timestep=60'},
+            '3': dict(object='meter', name='source', bustype='SWING', phases='AN', nominal_voltage=7200),
+            '4': {'object': 'fuse', 'from': 'source', 'to': 'site', 'name': 'site_fuse',
+                  'phases': 'AN', 'current_limit': 1},
+            '5': dict(object='load', name='site', phases='AN', nominal_voltage=7200),
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.object(voltageDrop, 'drawMap'):
+            path = Path(folder, 'site.omd')
+            # A 1 A fuse at 7.2 kV blows under 12 kW and holds under 6 kW.
+            for watts, expected in [(12000, 'GOOD -> BLOWN'), (6000, 'No Change')]:
+                ev._applySitePeak(tree, 'site', watts)
+                path.write_text(json.dumps({'tree': tree}))
+                _, final = voltageDrop.drawPlot(str(path), workDir=folder, returnDeviceStates=True)
+                self.assertIn(expected, voltageDrop.drawTable(str(path), final))
+
     def test_charge_after_midnight_counts_toward_the_daily_profile(self):
         uncontrolled, controlled = ev._chargingProfiles(1, 7, 10, 23, 23, 5, 0, 0)
         self.assertAlmostEqual(uncontrolled.sum() / 60, 10)

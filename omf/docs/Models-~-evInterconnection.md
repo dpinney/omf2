@@ -95,7 +95,7 @@ Fleet and charging:
 
 ![Voltage drop diagram](images/evInterconnection_voltageDrop.png)
 
-**Protective Device Status.** Three tabs (Base, With Load, With Load and REopt) matching the power flows above. Each table lists every fuse, switch, recloser and sectionalizer with its Protective Device Name, Device Type, Initial States and Final States per phase, and Changes. "No Change" means the device did not operate; a change is shown in red as "Phase X : initial -> final".
+**Protective Device Status.** Three tabs (Base, With Load, With Load and REopt) matching the power flows above. Each table lists every fuse, switch, recloser and sectionalizer with its Protective Device Name, Device Type, Initial States and Final States per phase, and Changes. The model reads the final phase states saved by GridLAB-D at the end of each solve. "No Change" means the final states match the input states. A temporary operation that resets before the solve ends does not appear as a change.
 
 ![Protective device status](images/evInterconnection_protectiveDeviceStatus.png)
 
