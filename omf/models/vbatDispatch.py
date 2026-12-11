@@ -119,29 +119,9 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	if status != pulp.LpStatusOptimal:
 		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
 
-	# Away from a peak CBC can pick either comfort limit for hours at a
-	# time. Those arbitrary choices change the bill and can prevent the next
-	# fleet from charging. Keep the optimal peak sum and minimize absolute
-	# changes in demand, including the energy needed to reach the peaks.
-	# CBC writes eight significant digits. Recompute peaks from the
-	# usually smaller hourly changes to avoid rounding away small savings.
-	measured = sum(max(0, max(meterDemand[i] + VBpower[i].varValue for i in range(s, f)))
-		for s, f in monthHours)
-	roundoff = sum(max(abs(VBpower[i].varValue) for i in range(s, f)) for s, f in monthHours) * 5e-8
-	peakLimit = peakSum <= measured
-	model += peakLimit
-	magnitude = pulp.LpVariable.dicts("AbsolutePower", range(8760), lowBound=0)
-	for i in range(8760):
-		model += magnitude[i] >= VBpower[i]
-		model += magnitude[i] >= -VBpower[i]
-	model.setObjective(pulp.lpSum(magnitude))
-	status = model.solve(cbc_solver)
-	if status == pulp.LpStatusInfeasible:
-		# Rounded power can put the measured sum just below the LP optimum.
-		peakLimit.changeRHS(measured + roundoff + 1e-7 * len(monthHours))
-		status = model.solve(cbc_solver)
-	if status != pulp.LpStatusOptimal:
-		raise RuntimeError(f"Minimum-activity VBAT dispatch failed: {pulp.LpStatus[status]}")
+	# A tied schedule can change the bill and unnecessarily block charging
+	# by lower-priority fleets. Minimize activity at the same peak sum.
+	VB.minimize_activity(model, VBpower, peakSum, meterDemand, [range(s, f) for s, f in monthHours], solver=cbc_solver)
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 

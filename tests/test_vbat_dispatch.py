@@ -101,12 +101,30 @@ class StackedDispatchTests(unittest.TestCase):
                              'VB Energy upper (kWh)': 10}, index=[1, 2])
         for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([2, 1],))]:
             with self.subTest(solver=solver.__name__):
-                result = solver(inputs, *args, data)
+                best = solver(inputs, *args, data)
+                self.assertEqual(list(best['Regulation (kW)']), [0, 10])
+                # Favor hour 1 even though it has less transformer headroom.
+                prices = data.copy()
+                prices.loc[2, 'Reg-up Price ($/MW)'] = 0
+                result = solver(inputs, *args, prices)
                 # The two extremes at hour 1 are 85 kW and the 100 kW threshold.
                 self.assertEqual(list(result['Net load (kW)']), [92.5, 90])
                 self.assertEqual(list(result['Regulation (kW)']), [7.5, 0])
                 idle = solver(dict(inputs, use_regulation='off'), *args, data)
                 self.assertEqual(list(idle['Hour used']), [0, 0])
+
+    def test_deferral_only_stops_shedding_once_the_overload_is_removed(self):
+        inputs = dict(capacitance=2, resistance=1, userHourLimit=5, use_arbitrage='off',
+                      use_deferral='on', use_regulation='off', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=.04,
+                      peakPercentile=.9, peakMultiplier=5, electricityCost=.04)
+        data = pd.DataFrame({'Load (kW)': [105., 95., 95., 95., 95.], 'VB Power lower (kW)': -10,
+                             'VB Power upper (kW)': 10, 'VB Energy lower (kWh)': -10,
+                             'VB Energy upper (kWh)': 10}, index=range(1, 6))
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([5, 1, 1, 1, 1],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['VB power (kW)']), [-5, 0, 0, 0, 0])
 
     def test_hour_limit_does_not_screen_out_the_only_overload(self):
         inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',

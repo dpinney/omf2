@@ -323,6 +323,28 @@ class WH(VirtualBattery):
         e_ul_wh = self._hourly_energy(theta)
         return p_lower_wh, p_upper_wh, e_ul_wh, wh_random_numbers
 
+def minimize_activity(model, power, peak_sum, load, periods, floor=0, solver=None):
+    """Among peak-minimizing schedules, minimize the total kWh charged and shed."""
+    # CBC writes eight significant digits. Recompute each peak from the
+    # usually smaller hourly changes to avoid rounding away small savings.
+    measured = math.fsum(max(floor, max(load[h] + power[h].varValue for h in hours)) for hours in periods)
+    roundoff = math.fsum(max(abs(power[h].varValue) for h in hours) for hours in periods) * 5e-8
+    peak_limit = peak_sum <= measured
+    model += peak_limit
+    magnitude = pulp.LpVariable.dicts("AbsolutePower", power.keys(), lowBound=0)
+    for h, change in power.items():
+        model += magnitude[h] >= change
+        model += magnitude[h] >= -change
+    model.setObjective(pulp.lpSum(magnitude))
+    status = model.solve(solver)
+    if status == pulp.LpStatusInfeasible:
+        # Rounded power can put the measured sum just below the LP optimum.
+        peak_limit.changeRHS(measured + roundoff + 1e-7 * len(periods))
+        status = model.solve(solver)
+    if status != pulp.LpStatusOptimal:
+        raise RuntimeError("Minimum-activity VBAT dispatch failed: " + pulp.LpStatus[status])
+
+
 # ------------------------STACKED CODE FROM PNNL----------------------------- #
 
 def gt_hourly_rates(ind, gt_demand):
@@ -345,12 +367,14 @@ def _arbitrage_values(data, rates):
     return np.maximum(shed * rates, -charge * rates)
 
 
-def _regulation_values(data):
+def _regulation_values(ind, data):
     """Estimate the value of a symmetric one-hour offer from a neutral thermal state."""
     # At this hourly resolution both the kW limits and available kWh constrain the bid.
     lower = np.maximum(data["VB Power lower (kW)"], -data["Load (kW)"].clip(lower=0))
     lower = np.maximum(lower, data["VB Energy lower (kWh)"])
     upper = np.minimum(data["VB Power upper (kW)"], data["VB Energy upper (kWh)"])
+    if ind["use_deferral"] == "on":
+        upper = np.minimum(upper, float(ind["transformerThreshold"]) - data["Load (kW)"])
     symmetric_kw = (upper - lower).clip(lower=0) / 2
     return symmetric_kw * (data["Reg-up Price ($/MW)"] + data["Reg-dn Price ($/MW)"]) / 1000
 
@@ -408,7 +432,7 @@ def run_fhec(ind, gt_demand, Input):
     deferral_option = ind["use_deferral"] == "on"
     
     arbitrage_value = _arbitrage_values(Input, pd.Series(rates)) if arbitrage_option else None
-    regulation_value = _regulation_values(Input) if regulation_option else None
+    regulation_value = _regulation_values(ind, Input) if regulation_option else None
     use_prft = []
     for hour in Input.index:
         temp = 0
@@ -461,7 +485,8 @@ def run_fhec(ind, gt_demand, Input):
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
     if deferral_option:
-        objective += 1E03 * _deferral_peak(ind, model, Input, VBpower, reg_dn)
+        deferral_peak = _deferral_peak(ind, model, Input, VBpower, reg_dn)
+        objective += 1E03 * deferral_peak
     model += objective
 
     # VB energy state as a function of VB power
@@ -486,6 +511,9 @@ def run_fhec(ind, gt_demand, Input):
     
     if model.solve() != pulp.LpStatusOptimal:
         raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
+    if deferral_option and not (arbitrage_option or regulation_option) and use_list:
+        minimize_activity(model, VBpower, deferral_peak, Input["Load (kW)"], [Input.index],
+                          floor=float(ind["transformerThreshold"]))
 
     ###############################################################################
     
@@ -547,7 +575,7 @@ def run_okec(ind, Input):
     hourly_rate = okec_avg_demand_charge / len(Input) + okec_fuel_charge * deltaT
     peak = Input["Load (kW)"].max()
     arbitrage_value = _arbitrage_values(Input, hourly_rate) if arbitrage_option else None
-    regulation_value = _regulation_values(Input) if regulation_option else None
+    regulation_value = _regulation_values(ind, Input) if regulation_option else None
     use_prft = []
     for hour in Input.index:
         temp = 0
@@ -604,7 +632,8 @@ def run_okec(ind, Input):
         objective -= pulp.lpSum((Input.loc[h, "Reg-up Price ($/MW)"] * reg_up[h]
                                 + Input.loc[h, "Reg-dn Price ($/MW)"] * reg_dn[h]) / 1000 for h in Input.index)
     if deferral_option:
-        objective += 1E03 * _deferral_peak(ind, model, Input, VBpower, reg_dn)
+        deferral_peak = _deferral_peak(ind, model, Input, VBpower, reg_dn)
+        objective += 1E03 * deferral_peak
     model += objective
 
     # VB energy state as a function of VB power
@@ -633,6 +662,9 @@ def run_okec(ind, Input):
     
     if model.solve() != pulp.LpStatusOptimal:
         raise RuntimeError("Stacked services dispatch failed: " + pulp.LpStatus[model.status])
+    if deferral_option and not (arbitrage_option or regulation_option) and use_list:
+        minimize_activity(model, VBpower, deferral_peak, Input["Load (kW)"], [Input.index],
+                          floor=float(ind["transformerThreshold"]))
 
     ###############################################################################
     
