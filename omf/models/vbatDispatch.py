@@ -68,10 +68,7 @@ def pyVbat(ambient, modelDir, i):
 		return VB.WH(*variables, year=int(i.get('year', 2001))).generate() # water heater
 
 def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
-	### Di's Modified dispatch code	
-	"""
-	Perform pulp func processing for the vbat dispatch model.
-	"""
+	"""Minimize monthly peaks, breaking ties by the amount of thermal load shifted."""
 	# Use the same positive hourly thermal retention as stacked dispatch.
 	timeConstant = float(inputDict["capacitance"]) * float(inputDict["resistance"])
 	alpha = np.exp(-1 / timeConstant)
@@ -94,7 +91,6 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	model = pulp.LpProblem("Demand charge minimization problem", pulp.LpMinimize)
 	VBpower = pulp.LpVariable.dicts("ChargingPower", range(8760)) # decision variable of VB charging power; dim: 8760 by 1
 	VBenergy = pulp.LpVariable.dicts("EnergyState", range(8760)) # decision variable of VB energy state; dim: 8760 by 1
-	VBdispatch = pulp.LpVariable.dicts("NumberTimesDispatched", range(8760), lowBound=0) #upBound=1.5)
 
 	for i in range(8760):
 		VBpower[i].lowBound = -min(P_lower[i], max(0, demand[i]))
@@ -104,7 +100,8 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	pDemand = pulp.LpVariable.dicts("MonthlyDemand", range(12), lowBound=0)
 	
 	# Objective function: Minimize sum of peak demands
-	model += pulp.lpSum(pDemand) 
+	peakSum = pulp.lpSum(pDemand)
+	model += peakSum
 
 	# VB energy state as a function of VB power
 	model += VBenergy[0] == VBpower[0]
@@ -121,6 +118,30 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	status = model.solve(cbc_solver)
 	if status != pulp.LpStatusOptimal:
 		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
+
+	# Away from a peak CBC can pick either comfort limit for hours at a
+	# time. Those arbitrary choices change the bill and can prevent the next
+	# fleet from charging. Keep the optimal peak sum and minimize absolute
+	# changes in demand, including the energy needed to reach the peaks.
+	# CBC writes eight significant digits. Recompute peaks from the
+	# usually smaller hourly changes to avoid rounding away small savings.
+	measured = sum(max(0, max(meterDemand[i] + VBpower[i].varValue for i in range(s, f)))
+		for s, f in monthHours)
+	roundoff = sum(max(abs(VBpower[i].varValue) for i in range(s, f)) for s, f in monthHours) * 5e-8
+	peakLimit = peakSum <= measured
+	model += peakLimit
+	magnitude = pulp.LpVariable.dicts("AbsolutePower", range(8760), lowBound=0)
+	for i in range(8760):
+		model += magnitude[i] >= VBpower[i]
+		model += magnitude[i] >= -VBpower[i]
+	model.setObjective(pulp.lpSum(magnitude))
+	status = model.solve(cbc_solver)
+	if status == pulp.LpStatusInfeasible:
+		# Rounded power can put the measured sum just below the LP optimum.
+		peakLimit.changeRHS(measured + roundoff + 1e-7 * len(monthHours))
+		status = model.solve(cbc_solver)
+	if status != pulp.LpStatusOptimal:
+		raise RuntimeError(f"Minimum-activity VBAT dispatch failed: {pulp.LpStatus[status]}")
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 
