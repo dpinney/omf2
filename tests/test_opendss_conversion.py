@@ -70,3 +70,46 @@ Open Line.tie 2
             path = Path(folder, 'case.dss')
             convert.treeToDss(rows, path)
             self.assertEqual(convert.dssToTree(path), rows)
+
+
+class GridlabdLoadConversionTests(unittest.TestCase):
+    def check_power(self, device, expected_kw, expected_kvar, values=None):
+        """Solve the emitted circuit and compare power delivered at the swing bus."""
+        import opendssdirect as dss
+        from omf.solvers.opendss.gldToDss import gldTreeToDss
+
+        tree = {
+            '1': dict(object='node', name='source', phases='ABCN', bustype='SWING', nominal_voltage=120),
+            '2': {'name': 'device', 'parent': 'source', 'phases': 'ABCN', **device},
+        }
+        circuit = dss.NewContext()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'case.dss')
+            gldTreeToDss(tree, path, values)
+            circuit.Text.Commands(path.read_text().splitlines())
+        circuit.Solution.Solve()
+        self.assertTrue(circuit.Solution.Converged())
+        kw, kvar = circuit.Circuit.TotalPower()
+        self.assertAlmostEqual(-kw, expected_kw, delta=.001)
+        self.assertAlmostEqual(-kvar, expected_kvar, delta=.001)
+
+    def test_explicit_wye_and_delta_loads_add_to_default_phase_load(self):
+        device = dict(object='load', constant_power_A='1000+200j', constant_power_A_real='1.5 kW',
+                      constant_power_BN='2000+450j', constant_power_AB='5000+1500j')
+        self.check_power(device, 8.5, 2.15)
+        self.check_power(device, 8, 2.35, values={'device.constant_power_A': '1000+400j'})
+
+    def test_delta_capacitor_delivers_rated_kvar_at_line_voltage(self):
+        device = dict(object='capacitor', phases_connected='ABCD', capacitor_A='1 kVAr',
+                      cap_nominal_voltage=120 * 3**.5, switchA='CLOSED')
+        self.check_power(device, 0, -1)
+
+    def test_negative_zip_load_preserves_reactive_direction(self):
+        for pf in (.8, -.8):
+            with self.subTest(pf=pf):
+                device = dict(object='load', base_power_A=-1000, power_fraction_A=1, power_pf_A=pf)
+                self.check_power(device, -.8, -.6 if pf > 0 else .6)
+
+    def test_delta_zip_current_uses_phase_to_phase_voltage_angle(self):
+        device = dict(object='load', phases='ABCD', base_power_A=1000, current_fraction_A=1, current_pf_A=1)
+        self.check_power(device, 1.5, 3**.5 / 2)

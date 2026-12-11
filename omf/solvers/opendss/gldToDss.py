@@ -223,6 +223,7 @@ def _prepare(tree, values):
 	for key, value in values.items():
 		name, _, prop = key.rpartition('.')
 		if name in obs:
+			obs[name].pop(prop, None) # A snapshot assignment follows the GLM's whole-value and component assignments.
 			obs[name][prop] = value
 	unresolved = set()
 	for ob in obs.values():
@@ -427,9 +428,26 @@ def _capacitors(ob, root, bus, names):
 		kvar = _num(ob, 'capacitor_' + p, 'VAr') / 1000
 		if p in connected and closed[p] and kvar:
 			wired = pair if 'D' in connected else p
-			out.append(f'new object=capacitor.{_dssName(ob["name"] + "_" + wired, names)} phases=1 bus1={bus}{_dssNodes(wired)} '
+			# An OpenDSS single-phase capacitor has one node per terminal. Its default second terminal is ground.
+			bus2 = f' bus2={bus}{_dssNodes(pair[1])}' if 'D' in connected else ''
+			out.append(f'new object=capacitor.{_dssName(ob["name"] + "_" + wired, names)} phases=1 bus1={bus}{_dssNodes(p)}{bus2} '
 				f'kv={kv:.9g} kvar={kvar:.9g}')
 	return out
+
+def _loadValue(ob, prop):
+	''' Read a complex load property and its real/reactive component aliases in assignment order. '''
+	real, reactive = prop + '_real', prop + '_reac'
+	if real not in ob and reactive not in ob:
+		return _cplx(ob, prop)
+	value = 0j
+	for key in ob:
+		if key == prop:
+			value = _cplx(ob, key)
+		elif key == real:
+			value = complex(_num(ob, key), value.imag)
+		elif key == reactive:
+			value = complex(value.real, _num(ob, key))
+	return value
 
 def _loads(ob, root, volts, swingAngle):
 	''' (label, terminal, OpenDSS model, VA at the terminal's base voltage, base kV) for each load part on a node.
@@ -443,12 +461,20 @@ def _loads(ob, root, volts, swingAngle):
 	if 'S' in upper:
 		terms = [(leg, leg, volts * len(leg), nominal * len(leg), _ANGLES[(_phases(ob) or 'A')[0]]) for leg in ('1', '2', '12')]
 	else:
-		wired = dict(zip('ABC', ('AB', 'BC', 'CA'))) if 'D' in upper else {p: p for p in 'ABC'}
-		terms = [(p, wired[p], volts * (3 ** 0.5 if 'D' in upper else 1), nominal, _ANGLES[wired[p]]) for p in _phases(ob)]
+		terminals = []
+		for p, pair in zip('ABC', ('AB', 'BC', 'CA')):
+			if p in upper:
+				terminals.append((p, pair if 'D' in upper else p))
+				if ob['object'] == 'load':
+					# GridLAB-D adds explicitly wired loads independently of the default phase connection.
+					terminals.append((p + 'N', p))
+					if pair[1] in upper:
+						terminals.append((pair, pair))
+		terms = [(suffix, wire, volts * (3 ** 0.5 if len(wire) == 2 else 1), nominal, _ANGLES[wire]) for suffix, wire in terminals]
 	out = []
 	for suffix, terminal, base, nominalVolts, angle in terms:
 		parts = defaultdict(complex)
-		power, current, impedance, shunt = (_cplx(ob, prop + suffix) for prop in props)
+		power, current, impedance, shunt = (_loadValue(ob, prop + suffix) for prop in props)
 		parts[1] += power
 		parts[5] += base * current.conjugate() * cmath.rect(1, math.radians(angle + swingAngle)) # Equivalent power at nominal angle.
 		parts[2] += (base ** 2 / impedance.conjugate() if impedance else 0) + base ** 2 * shunt.conjugate()
@@ -458,10 +484,13 @@ def _loads(ob, root, volts, swingAngle):
 			# GridLAB-D's ZIP split: the power fraction takes what current and impedance leave, each part at its own pf.
 			fractions = {kind: _num(ob, f'{kind}_fraction_{suffix}') for kind in ('current', 'impedance')}
 			fractions['power'] = 1 - fractions['current'] - fractions['impedance']
-			for kind, model, scale in (('power', 1, 1), ('current', 5, base / nominalVolts), ('impedance', 2, (base / nominalVolts) ** 2)):
+			currentScale = base / nominalVolts
+			if terminal in ('AB', 'BC', 'CA'): # GridLAB-D sets ZIP current using the phase angle, 30 degrees behind the delta voltage.
+				currentScale *= cmath.rect(1, math.pi / 6)
+			for kind, model, scale in (('power', 1, 1), ('current', 5, currentScale), ('impedance', 2, (base / nominalVolts) ** 2)):
 				pf = _num(ob, f'{kind}_pf_{suffix}', default=1.0)
 				real = total * fractions[kind] * abs(pf)
-				reactive = math.copysign(real * math.sqrt(1 / pf ** 2 - 1), pf) if pf else total * fractions[kind]
+				reactive = real * math.copysign(math.sqrt(1 / pf ** 2 - 1), pf) if pf else total * fractions[kind]
 				parts[model] += scale * complex(real, reactive)
 		used = {model: value for model, value in parts.items() if value}
 		out += [(terminal + {1: 'p', 2: 'z', 5: 'i'}[model] * (len(used) > 1), terminal, model, value, base / 1000)
