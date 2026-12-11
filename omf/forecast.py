@@ -631,7 +631,9 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 	X_test = all_X_n[-8760:]
 	y_test = all_y_n[-8760:]
 
-	if model == None:
+	if structure == '3D' and (not np.any(y_train) or not np.any(y_test)):
+		raise ValueError("Peak likelihood needs nonzero loads in both the training and test windows to estimate MAPE.")
+	if model is None:
 		model = train_neural_net(X_train, y_train, epochs, structure=structure)
 
 	if structure != '3D':
@@ -643,11 +645,21 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 		}
 		predictions = _hourly_predictions(model, all_X[-24:])
 	else:
+		def daily_predictions(features):
+			values = np.asarray(model.predict(features, verbose=0))
+			if values.shape == (len(features), 24, 1):
+				values = values[:, :, 0]
+			if values.shape != (len(features), 24) or not np.isfinite(values).all():
+				raise ValueError("Peak networks must predict 24 finite hourly loads per day.")
+			return values
+
+		# Keras MAPE divides by epsilon at a zero reading. A single outage can
+		# make the peak error bars billions of kW wide. Use the hourly MAPE rule.
 		accuracy = {
-			'test': model.evaluate(X_test, y_test, verbose=0),
-			'train': model.evaluate(X_train, y_train, verbose=0)
+			'test': MAPE(daily_predictions(X_test), y_test),
+			'train': MAPE(daily_predictions(X_train), y_train)
 		}
-		predictions = [float(f) for f in model.predict(np.array([all_X[-1]]), verbose=0)[0]]
+		predictions = daily_predictions(all_X[-1:])[0].tolist()
 
 	if save_file is not None:
 		# A failed HDF5 export can truncate the file. Replace the stored model only after a successful write.

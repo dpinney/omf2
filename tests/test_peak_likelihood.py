@@ -1,6 +1,8 @@
 """Calendar and probability checks for forecastLoad without TensorFlow."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
@@ -71,3 +73,39 @@ class PeakLikelihoodTests(unittest.TestCase):
         self.assertEqual(plots[2024][31], 200.)
         self.assertIsNone(plots[2024][43])
         np.testing.assert_allclose(plots['uncertainty'][3 * 24], [-10.202, -9.798])
+
+
+class PeakNetworkTests(unittest.TestCase):
+    class Network:
+        def predict(self, features, verbose):
+            return np.full((len(features), 24), 90.)
+
+        def evaluate(self, features, targets, verbose):
+            # Keras MAPE substitutes epsilon for zero, making one outage dominate.
+            return 100 * np.mean(np.abs(targets - 90.) / np.maximum(np.abs(targets), 1e-7))
+
+    def test_zero_readings_do_not_inflate_peak_uncertainty(self):
+        targets = np.full((9000, 24), 100.)
+        targets[0, 0] = targets[-100, 1] = 0
+        predictions, _, accuracy = forecast.neural_net_next_day(
+            targets[..., None], targets, model=self.Network(), structure='3D')
+        self.assertEqual(predictions, [90.] * 24)
+        for score in accuracy.values():
+            self.assertAlmostEqual(score, 10.)
+
+    def test_unusable_peak_forecasts_stop_before_saving(self):
+        targets = np.ones((9000, 24))
+        for width, value in [(1, 5.), (24, np.nan)]:
+            with self.subTest(width=width), TemporaryDirectory() as folder, \
+                    patch.object(forecast, 'train_neural_net') as train:
+                network = train.return_value
+                network.predict.side_effect = lambda x, verbose: np.full((len(x), width), value)
+                with self.assertRaisesRegex(ValueError, '24 finite'):
+                    forecast.neural_net_next_day(targets[..., None], targets, structure='3D', save_file=Path(folder) / 'new.h5')
+                network.save.assert_not_called()
+
+    def test_no_score_without_nonzero_observations_in_each_split(self):
+        targets = np.ones((9000, 24))
+        targets[-8784:-24] = 0
+        with self.assertRaisesRegex(ValueError, 'nonzero'):
+            forecast.neural_net_next_day(targets[..., None], targets, model=self.Network(), structure='3D')

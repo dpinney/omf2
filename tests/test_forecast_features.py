@@ -44,10 +44,10 @@ class ForecastFeatureTests(unittest.TestCase):
         windows = np.lib.stride_tricks.sliding_window_view(np.arange(9000), 24)
         with patch.object(forecast, 'train_neural_net') as train:
             network = train.return_value
-            network.predict.return_value = windows[-1:]
+            network.predict.side_effect = lambda x, verbose: x[..., 0]
             forecast.neural_net_next_day(windows[..., None], windows, structure='3D')
         training = train.call_args.args[1]
-        test = network.evaluate.call_args_list[0].args[1]
+        test = network.predict.call_args_list[0].args[0][..., 0]
         self.assertEqual(len(test), 8760)
         self.assertEqual(training.max() + 1, test.min())
         self.assertEqual(test.max() + 1, windows[-1, 0])

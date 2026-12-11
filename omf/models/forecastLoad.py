@@ -155,8 +155,6 @@ def _loadPeakNetwork(path):
 			raise
 		model = loadForecast.peak_network(24, 53)
 		model.load_weights(path)
-	# Report MAPE even when a user-supplied network was trained with a different loss.
-	model.compile(loss='mape')
 	return model
 
 
