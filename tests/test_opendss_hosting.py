@@ -100,6 +100,34 @@ set voltagebases=[{kv}]
                 self.assertTrue(result['thermally_limited'])
                 self.assertAlmostEqual(result['max_kw'], 3**.5 * kv * 10 + 1, delta=.2)
 
+    def test_explicit_bus_base_survives_a_trial_when_other_bases_are_missing(self):
+        # The default list would map this bus to 12.47 kV, hiding the overvoltage.
+        self.path.write_text("""clear
+new circuit.test bus1=source basekv=4.16 pu=1.06
+new line.a bus1=source bus2="new site" length=.1 units=mi normamps=200
+makebuslist
+setkvbase bus="new site" kvll=4.16
+""")
+        trial = opendss.check_hosting_capacity_of_single_bus(self.path, 'new site', 10)
+        self.assertTrue(trial['voltage_limited'])
+
+    def test_cable_limit_is_independent_of_terminal_order(self):
+        # At 2,560 kW the source end carries 80.46 A and the site end 83.01 A.
+        limits = []
+        for first, second in [('source', 'site'), ('site', 'source')]:
+            self.path.write_text(f"""clear
+new circuit.test bus1=source basekv=12.47
+new line.cable bus1={first} bus2={second} length=5 units=mi normamps=82 c1=400 c0=180
+new load.site bus1=site kv=12.47 kw=1000 pf=.75
+set voltagebases=[12.47]
+""")
+            result = opendss.get_hosting_capacity_of_single_bus(self.path, 'site', 2560)
+            self.assertTrue(result['thermally_limited'])
+            self.assertGreater(result['max_kw'], 2500)
+            self.assertLess(result['max_kw'], 2550)
+            limits.append(result['max_kw'])
+        self.assertEqual(*limits)
+
     def test_voltage_limit_uses_unrounded_phase_readings(self):
         for pu, violated in ((1.049999, False), (1.050001, True)):
             with self.subTest(pu=pu):

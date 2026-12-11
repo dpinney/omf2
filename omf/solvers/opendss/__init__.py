@@ -35,14 +35,42 @@ def runDssCommand(dsscmd, strict=False, logToFile=False, logFilePath=None):
 		else:
 			run_command(f'export errorlog')
 
+def fill_voltage_bases(**command_options):
+	"""Calculate missing bus bases without losing SetkVBase assignments."""
+	runDssCommand('makebuslist', **command_options)
+	bases = {}
+	for bus in dss.Circuit.AllBusNames():
+		dss.Circuit.SetActiveBus(bus)
+		if dss.Bus.kVBase() > 0:
+			bases[bus] = dss.Bus.kVBase()
+	if len(bases) < dss.Circuit.NumBuses():
+		runDssCommand('calcvoltagebases', **command_options)
+		for bus, kv in bases.items():
+			name = dssConvert._dss_name(bus)
+			runDssCommand(f'setkvbase bus={name} kvln={kv}', **command_options)
+
+def line_loading_percent():
+	"""Maximum percent of normal line ampacity across both terminals."""
+	# Charging current can make either end higher. Compare both ends only
+	# for lines, since transformer windings have different current ratings.
+	loading = {}
+	for element, percent in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm(AllNodes=True)):
+		kind, _, name = element.lower().partition('.')
+		if kind == 'line':
+			loading[name] = percent
+	return loading
+
 def runDSS(dssFilePath, logToFile=False, logFilePath=None, strict=False):
 	'''Run DSS circuit definition file, set export/data paths, solve powerflow.'''
 	# Check for valid .dss file
 	assert '.dss' in dssFilePath.lower(), 'The input file must be an OpenDSS circuit definition file.'
 	fullPath = os.path.abspath(dssFilePath)
 	dssFileLoc = os.path.dirname(fullPath)
-	for command in ('clear', f'set datapath="{dssFileLoc}"', f'redirect "{fullPath}"', 'calcvoltagebases', 'solve'):
-		runDssCommand(command, strict=strict, logToFile=logToFile, logFilePath=logFilePath)
+	options = dict(strict=strict, logToFile=logToFile, logFilePath=logFilePath)
+	for command in ('clear', f'set datapath="{dssFileLoc}"', f'redirect "{fullPath}"'):
+		runDssCommand(command, **options)
+	fill_voltage_bases(**options)
+	runDssCommand('solve', **options)
 	if strict and not dss.Solution.Converged():
 		raise ValueError(f'OpenDSS power flow did not converge for {dssFilePath}.')
 
@@ -325,8 +353,9 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	# Calc number of thermal violations.
 	overloads = os.path.join(filedir, 'overloads.csv')
 	runDssCommand(f'export overloads "{overloads}"', strict=True)
-	over_df = pd.read_csv(overloads)
-	therm_violation = True if len(over_df) > 0 else False
+	# The overload report checks only the first terminal of each line.
+	therm_violation = not pd.read_csv(overloads).empty or any(
+		percent > 100 for percent in line_loading_percent().values())
 	return {'thermally_limited':therm_violation, 'voltage_limited':volt_violation}
 
 def hosting_capacity_all(FNAME:str, max_test_kw:float=50000, BUS_LIST:list = None, failures=None):
