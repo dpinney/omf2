@@ -34,9 +34,25 @@ def solveYear(dssPath, loadMult, newLoads, voltageBuses=None):
 	# A failed redirect can leave a smaller circuit that still converges.
 	# Stop at the offending command before using that circuit for any projections.
 	path = Path(dssPath).resolve()
+	# Year 0 disables the feeder's own annual growth factors, including those
+	# applied to fixed loads. Only the projection below should grow the peak.
 	for command in ('clear', f'set datapath="{path.parent}"', f'redirect "{path}"',
-			'set mode=snapshot', 'calcvoltagebases', 'solve', f'set loadmult={loadMult}'):
+			'set mode=snapshot', 'set year=0', 'makebuslist'):
 		opendss.runDssCommand(command, strict=True)
+	# Fill in missing voltage bases without overwriting a feeder's SetkVBase
+	# assignments with the nearest entry in OpenDSS's standard voltage list.
+	bases = {}
+	for bus in dss.Circuit.AllBusNames():
+		dss.Circuit.SetActiveBus(bus)
+		if dss.Bus.kVBase() > 0:
+			bases[bus] = dss.Bus.kVBase()
+	if len(bases) < dss.Circuit.NumBuses():
+		opendss.runDssCommand('calcvoltagebases', strict=True)
+		for bus, kv in bases.items():
+			name = opendss.dssConvert._dss_name(bus)
+			opendss.runDssCommand(f'setkvbase bus={name} kvln={kv}', strict=True)
+	opendss.runDssCommand('solve', strict=True)
+	opendss.runDssCommand(f'set loadmult={loadMult}', strict=True)
 	loadNames = {name.lower() for name in dss.Loads.AllNames()}
 	# The study growth rate applies to every existing load. Fixed and exempt
 	# loads would otherwise ignore the global multiplier during a snapshot.
@@ -121,7 +137,12 @@ def checkYear(voltageBuses, lines, equipment, limits):
 		bus = node.split('.')[0].lower()
 		if p > 0.1 and bus in voltageBuses: # skip dead phases
 			low[bus], high[bus] = min(120 * p, low.get(bus, 999)), max(120 * p, high.get(bus, 0))
-	loading = {('Line', k.split('.', 1)[1].lower()): v for k, v in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm()) if k.split('.', 1)[1].lower() in lines and k.lower().startswith('line.')}
+	# Cable charging can make either end carry the larger current.
+	loading = {}
+	for element, percent in zip(dss.PDElements.AllNames(), dss.PDElements.AllPctNorm(AllNodes=True)):
+		kind, _, name = element.lower().partition('.')
+		if kind == 'line' and name in lines:
+			loading['Line', name] = percent
 	for name, (kind, kva, _) in equipment.items():
 		dss.Circuit.SetActiveElement('transformer.' + name)
 		p = dss.CktElement.Powers()[:2 * dss.CktElement.NumConductors()] # terminal 1
