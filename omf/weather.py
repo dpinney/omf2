@@ -193,13 +193,15 @@ def pullUscrn(year, station, datatype):
 	'''Returns hourly weather data from NOAA's quality-controlled USCRN dataset as array.
 	* Documentation: https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/README.txt
 	* List of available stations: https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02'''
-	def get_diffuse_solar_component(irradiance_estimate):
-		'''The diffuse component of solar irradiance is estimated as 0.271 times the total irradiance estimate, based on the work of Erbs et al. (1982).'''
-		return 0.271 * irradiance_estimate
-	url = ('https://www1.ncdc.noaa.gov/pub/data/uscrn/products/hourly02/{0}/'
-		'CRNH0203-{0}-{1}.txt'.format(quote(str(year), safe=''), quote(str(station), safe='')))
-	r = requests.get(url)
-	assert r.status_code != 404, "Dataset URL does not exist. " + url 
+	values, _ = _hourlyUscrn(year, station, datatype)
+	return values
+
+
+def _hourlyUscrn(year, station, datatype):
+	"""Read the observations and station location from the same annual file."""
+	rows = _get_USCRN_data(year, station, 'hourly')
+	if not rows:
+		raise ValueError(f"No hourly USCRN data for {station} in {year}.")
 	# Columns name and index (subtracted 1 from readme's Field #)
 	datatypeDict = {
 		"T_CALC": 8,
@@ -225,31 +227,21 @@ def pullUscrn(year, station, datatype):
 		"SOIL_TEMP_50": 36,
 		"SOIL_TEMP_100": 37
 		}
-	#IF datatype is "irradiance estimate", then run the diffuse/direct_seperator method 
-	assert datatype in datatypeDict, "This datatype isn't listed in options!"
+	if datatype not in datatypeDict:
+		raise ValueError(f"Unknown USCRN parameter: {datatype}")
 	datatypeID = datatypeDict[datatype]
 	# USCRN puts quality flags immediately after solar, surface temperature and humidity.
 	flagged = datatypeID in (13, 15, 17, 20, 22, 24, 26)
 	missing = -99999.0 if datatypeID in (13, 15, 17) else -9999.0
 	observations = []
-	for line in r.text.splitlines():
-		row = line.split()
-		if row:
-			# The NOAA fields are UTC hour endings. In particular, Jan 1
-			# 00:00 of the next year belongs to Dec 31 at 23:00.
-			end = dt.datetime.strptime(row[1] + row[2].zfill(4), '%Y%m%d%H%M')
-			invalid = flagged and int(row[datatypeID + 1]) != 0
-			observations.append((end - dt.timedelta(hours=1), missing if invalid else row[datatypeID]))
-	rawData = hourlyWeatherYear(year, observations)
-	if datatype == "IRRADIENCE_DIFFUSE":
-		#Now get diffuse component, write in place in data array
-		diffuse = list(map(get_diffuse_solar_component, rawData))
-		# #Subtract diffuse from raw to get direct component
-		direct = list(map(lambda x, y: x-y,rawData, diffuse))
-		direct_diffuse = list(zip(direct, diffuse))
-		raw_diffuse = list(zip(rawData, diffuse))
-		return raw_diffuse #direct_diffuse
-	return rawData
+	for row in rows:
+		# NOAA fields are UTC hour endings. The following Jan 1 00:00
+		# observation belongs to Dec 31 at 23:00.
+		end = dt.datetime.strptime(row[1] + row[2].zfill(4), '%Y%m%d%H%M')
+		invalid = flagged and int(row[datatypeID + 1]) != 0
+		observations.append((end - dt.timedelta(hours=1), missing if invalid else row[datatypeID]))
+	return hourlyWeatherYear(year, observations), (rows[0][7], rows[0][6])
+
 
 def _pullWeatherWunderground(start, end, airport, workDir):
 	'''	NOTE: WeatherUnderground moved behind a paywall but we'll keep this in case we get a license. 
@@ -465,7 +457,9 @@ def _get_USCRN_data(year, station, frequency):
 	r = requests.get(url)
 	if r.status_code == 404:
 		return
-	return [re.split("\s+", line) for line in r.text.splitlines()]
+	if r.status_code != 200:
+		raise RuntimeError(f"USCRN request failed with status {r.status_code}.")
+	return [line.split() for line in r.text.splitlines() if line.strip()]
 
 
 def _str_to_num(data):
@@ -800,6 +794,8 @@ https://github.com/tpt5cu/solarIrradiancePredictor
 
 
 Station_Dict = {
+	# Utqiagvik gets its coordinates directly from the NOAA station file.
+	"AK_Utqiagvik_formerly_Barrow_4_ENE":(None, None, 'US/Alaska'),
 	"AK_Cordova_14_ESE":(60.473, -145.35,'US/Alaska'),
 	"AK_Deadhorse_3_S":(70.161,-148.46,'US/Alaska'),
 	"AK_Denali_27_N":(63.451,-150.87,'US/Alaska'),
@@ -959,13 +955,6 @@ Station_Dict = {
 
 
 
-def _getUscrnData(year='2018', location='TX_Austin_33_NW', dataType="SOLARAD"):
-	"""
-	Internal helper for weather get uscrn data processing.
-	"""
-	ghiData = pullUscrn(year, location, dataType)
-	return ghiData
-
 #Standard positional arguments are for TX_Austin
 def _getPWCloudCoverForYear(year='2018', lat=30.581736, lon=-98.024098, key=_key_pirateweather, units='si'):
 	"""
@@ -1025,37 +1014,35 @@ def getSolarZenith(lat, lon, datetime, timezone):
     return degrees(acos(cos_zenith))
 
 
-def preparePredictionVectors(year='2018', lat=30.581736, lon=-98.024098, station='TX_Austin_33_NW', timezone='US/Central'):
-    """
-    Perform prepare prediction vectors processing for OMF helper-library workflows.
-    """
+def preparePredictionVectors(year='2018', lat=None, lon=None, station='TX_Austin_33_NW', timezone=None):
+    """Pair measured GHI with hourly weather at the reporting station."""
+    ghiData, (station_lat, station_lon) = _hourlyUscrn(year, station, "SOLARAD")
+    lat = float(station_lat if lat is None else lat)
+    lon = float(station_lon if lon is None else lon)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError(f"Invalid solar station coordinates for {station}.")
+    timezone = timezone or Station_Dict[station][2]
     cloudCoverData, pressureData = _getPWCloudCoverForYear(year, lat, lon)
-    ghiData = _getUscrnData(year, station, dataType="SOLARAD")
-    #for each 8760 hourly time slots, make a timestamp for each slot, look up cloud cover by that slot
-    #then append cloud cover and GHI reading together
     # Weather Pull's hourly timeline starts at midnight UTC. Cloud cover uses
     # Unix timestamps and the solar model uses the station's local clock.
     start_time = dt.datetime(int(year), 1, 1, tzinfo=dt.timezone.utc)
     station_zone = pytz.timezone(timezone)
     cosArray = []
     input_array = []
-    for i in range(len(ghiData)): #Because ghiData is leneth 8760, one for each hour of a year
+    for i, ghi in enumerate(ghiData):
         time = start_time + dt.timedelta(minutes=60*i)
         tstamp = int(time.timestamp())
         local = time.astimezone(station_zone)
         hour = local.hour
         minute = local.minute
-        try:
-            cloudCover = cloudCoverData[tstamp]
-            pressure = pressureData[tstamp]
-        except KeyError:
-            cloudCover = 0
-            pressure = 0
-        #I have my cloud cover, iterate over my ghi and cosine arrays
+        cloudCover = cloudCoverData.get(tstamp)
+        pressure = pressureData.get(tstamp)
+        if not (isinstance(cloudCover, (int, float)) and 0 <= cloudCover <= 1 and
+                isinstance(pressure, (int, float)) and np.isfinite(pressure) and pressure > 0):
+            cloudCover = pressure = np.nan
         solar_zenith = getSolarZenith(lat, lon, time, timezone)
         #Get cosine of solar zenith, this is going to be used later in dni calculation. Make sure its in radians.
         cosOfSolarZenith = cos(radians(solar_zenith))
-        ghi = ghiData[i]
         input_array.append([ghi, cloudCover, hour, minute, solar_zenith, pressure])
         cosArray.append(cosOfSolarZenith)
     return input_array, ghiData, cosArray
@@ -1076,13 +1063,18 @@ def get_synth_dhi_dni(uscrn_station='TX_Austin_33_NW', year='2020'):
     """
     Return the synth dhi dni needed by this workflow.
     """
-    lat = Station_Dict[uscrn_station][0]
-    lon = Station_Dict[uscrn_station][1]
-    timezone = Station_Dict[uscrn_station][2]
-    input_array, ghi_array, cos_array = preparePredictionVectors(year, lat, lon, uscrn_station, timezone)
-    predictions = np.asarray(predictNeuralNet(input_array, f'{omfDir}/static/Neural_Net_National')).reshape(-1)
-    if len(predictions) != len(ghi_array):
-        raise ValueError("Expected one diffuse irradiance estimate per observation.")
+    inputs, ghi_array, cos_array = preparePredictionVectors(year, station=uscrn_station)
+    # Missing weather must not become clear sky with zero atmospheric pressure.
+    # Keep the full timeline while sending only usable daylight rows to the model.
+    usable = [i for i, row in enumerate(inputs)
+              if np.isfinite(row).all() and ghi_array[i] > 0 and cos_array[i] > 1e-12]
+    predictions = np.full(len(inputs), np.nan)
+    if usable:
+        estimates = np.asarray(predictNeuralNet([inputs[i] for i in usable],
+            f'{omfDir}/static/Neural_Net_National')).reshape(-1)
+        if len(estimates) != len(usable):
+            raise ValueError("Expected one diffuse irradiance estimate per observation.")
+        predictions[usable] = estimates
     result = []
     for ghi, estimate, cosine in zip(ghi_array, predictions, cos_array):
         if ghi in (-99999, -9999) or not np.isfinite(ghi):

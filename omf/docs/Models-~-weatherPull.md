@@ -41,7 +41,7 @@ Under **Simulation Specs**, select a source to enable its inputs. Turning on Cop
 | Weather Parameter - PirateWeather (`weatherParameterPirateWeather`) | blank, so the first option (`precipIntensity`) is shown | PirateWeather | The variable to pull. |
 | Weather Parameter - NSRDB (`weatherParameterNSRDB`) | `Pressure` | NSRDB | The variable to pull. |
 | Weather Parameter - Tmy3 (`weatherParameterTmy3`) | `TBD`, so the first option is shown | tmy3 | 66 TMY3 columns. This source does not work. |
-| Station - GHI/DHI/DNI Estimation (`easySolarStation`) | `TX_Austin_33_NW` | GHI/DHI/DNI Estimation | The USCRN station whose measured solar radiation is used. For DHI and DNI the model looks up the station's latitude, longitude and time zone from a built-in table. |
+| Station - GHI/DHI/DNI Estimation (`easySolarStation`) | `TX_Austin_33_NW` | GHI/DHI/DNI Estimation | The USCRN station whose measured solar radiation is used. For DHI and DNI the model reads station coordinates from the NOAA file for the selected year and looks up its time zone in a built-in table. |
 | Weather Parameter - NDFD (`ndfdParam`) | blank, so the first option (`maxt`) is shown | NDFD | The NDFD forecast element. |
 
 Under "Climate Data Store Copernicus Weather Pulling":
@@ -123,7 +123,7 @@ Text and categorical products (`wx`, `icons`, `wwa`, `critfireo`, `dryfireo`, `c
   - The service uses a built-in API key.
 - **GHI/DHI/DNI Estimation:**
   1. GHI (global horizontal irradiance) is the USCRN `SOLARAD` series for the chosen station and year. GHI requests return this measurement directly. Only DHI and DNI estimates require the remaining steps.
-  2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, using the same UTC year. Hours with no Pirate Weather data use 0.
+  2. Hourly cloud cover and pressure for the station's location come from Pirate Weather, using the same UTC year. If cloud cover or pressure is missing or invalid during daylight with positive GHI, the DHI and DNI estimates are missing (`-9999`). Zero cloud cover is valid.
   3. The model matches cloud cover and pressure by UTC hour. It converts that instant to station time for the hour, minute and solar zenith calculation, including daylight saving changes.
   4. A neural network stored at `omf/static/Neural_Net_National` predicts DHI (diffuse horizontal irradiance). Its inputs are GHI, cloud cover, hour, minute, solar zenith angle and pressure.
   5. DNI (direct normal irradiance) is calculated as (GHI − DHI) / cos(zenith).
