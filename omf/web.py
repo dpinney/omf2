@@ -663,7 +663,8 @@ def _is_storable_username(name):
 	name. Accepting a name only when it survives that step unchanged keeps the
 	name the app checks and the name on disk the same, so one account's files
 	cannot be reached or overwritten through a different spelling of its name.'''
-	if not isinstance(name, str) or name == '':
+	# Windows strips trailing dots from the model directory, but not from name + '.json'.
+	if not isinstance(name, str) or not name or name.endswith('.'):
 		return False
 	try:
 		return path_manager._sanitize_component(name) == name
@@ -1207,21 +1208,22 @@ def logout():
 @app.route("/deleteUser", methods=["POST"])
 @login_required
 def deleteUser():
-	"""
-	Perform delete user processing for OMF helper-library workflows.
-	"""
+	"""Remove the account only after its model data has been removed."""
+	def error(message, status):
+		return message, status, {'Content-Type': 'text/plain; charset=utf-8'}
+
 	if User.cu() != "admin":
-		return "You are not authorized to delete users"
+		return error("You are not authorized to delete users", 403)
 	username = request.form.get("username")
 	# A name the file layer would change could reach another account's files, and an empty one every user's models.
 	if not _is_storable_username(username):
-		return "Missing or invalid user name", 400
+		return error("Missing or invalid user name", 400)
 	# Case-insensitive filesystems store Admin as admin.
 	if username.lower() in ('admin', 'public'):
-		return "Cannot delete protected system account", 400
+		return error("Cannot delete protected system account", 400)
 	user_filepath = path_manager.join('data', 'User', f'{username}.json')
 	if not os.path.isfile(user_filepath):
-		return "No such user", 404
+		return error("No such user", 404)
 	# Keep the account available for a retry if its models cannot be removed.
 	models_path = path_manager.join('data', 'Model', username)
 	try:
@@ -1229,9 +1231,12 @@ def deleteUser():
 			shutil.rmtree(models_path)
 	except OSError:
 		app.logger.exception("Could not delete models for %r", username)
-		return "Could not delete the user's models", 500
-	os.remove(user_filepath)
-	print("SUCCESFULLY DELETE USER", username)
+		return error("Could not delete the user's models", 500)
+	try:
+		os.remove(user_filepath)
+	except OSError:
+		app.logger.exception("Could not delete the account for %r", username)
+		return error("The models were removed but the account could not be deleted. Retry Delete.", 500)
 	return "Success"
 
 
