@@ -149,7 +149,8 @@ def work(modelDir, inputDict):
 	faultCurrentThreshold = float(inputDict['faultCurrentThreshold'])
 	faultPOIVolts = []
 	faultVoltsThreshold = float(inputDict['faultVoltsThreshold'])
-	notes, poiShortCircuit = [], {}
+	notes = []
+	poiShortCircuit = {} if sourceImpedance is None else None
 	if len(phases) < 3:
 		notes.append(f'The breaker {inputDict["newGenerationBreaker"]} has phases {phases} only, so the fault tables show no SLG fault on another phase, and TLG faults {phases} alone.'
 			+ (' The POI has no unfaulted phase, so the effective grounding screen cannot show a voltage rise there.' if len(phases) == 1 else ''))
@@ -359,7 +360,7 @@ def work(modelDir, inputDict):
 	outData['faultStepUp'] = faultStepUp
 	outData['faultCurrentViolations'] = faultCurrentViolations
 	outData['faultPOIVolts'] = faultPOIVolts
-	if sourceImpedance is None and poiShortCircuit['zsc'] < 0.01:
+	if poiShortCircuit is not None and poiShortCircuit['zsc'] < 0.01:
 		notes.append(f'The POI {poi} is {poiShortCircuit["zsc"]:.4f} ohm from the swing bus, which the model, like GridLAB-D, takes as an ideal source, '
 			'so its fault currents are far higher than a real source would allow.')
 	outData['notes'] = list(dict.fromkeys(notes))
@@ -474,14 +475,18 @@ def _taps(obs, volts):
 	return taps, moved
 
 def _fault(poi, phases, read):
-	''' Return an after function for voltageDrop.solveOpenDss that puts the positive-sequence short-circuit impedance (ohms) of the node
-	poi in read['zsc'], then faults phases of poi to ground, through 0.0001 ohm, and solves again. Each generator, which the converter
+	''' Return an after function for voltageDrop.solveOpenDss that optionally records the positive-sequence short-circuit impedance
+	at the POI for the ideal-source warning, then faults phases of poi to ground through 0.0001 ohm. Each generator, which the converter
 	writes only for inverters, becomes OpenDSS's simple inverter (model 7) for the fault: it holds its output down to 0.8333 per unit
 	voltage, and below that the current it gives there, 1.2 times its current at nominal voltage. '''
 	def after(busOf, elements):
-		opendss.dss.Circuit.SetActiveBus(busOf[poi])
-		opendss.dss.Bus.ZscRefresh() # Its solution replaces the circuit's voltages, which the solve below works out again.
-		read['zsc'] = abs(complex(*opendss.dss.Bus.Zsc1()))
+		if read is not None and 'zsc' not in read:
+			opendss.dss.Circuit.SetActiveBus(busOf[poi])
+			opendss.dss.Bus.ZscRefresh()
+			read['zsc'] = abs(complex(*opendss.dss.Bus.Zsc1()))
+			# ZscRefresh replaces the operating point with test voltages. Model 7
+			# cannot start from zero on the other phases when Z0 equals Z1.
+			opendss.runDssCommand('solve')
 		for command in ['BatchEdit Generator..* model=7 vminpu=0.8333',
 			f'new object=fault.poi phases={len(phases)} bus1={busOf[poi]}{gldToDss._dssNodes(phases)} r=0.0001', 'solve']:
 			opendss.runDssCommand(command)

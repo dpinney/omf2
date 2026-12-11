@@ -50,6 +50,24 @@ class InterconnectionTests(unittest.TestCase):
         for row in result['faultPOIVolts']:
             self.assertEqual(row[6], row[2].startswith('SLG'))
 
+    def test_faults_start_at_the_operating_voltage_for_equal_sequence_impedances(self):
+        self.inputs.update(sourceR1=.1, sourceX1=1, sourceR0=.1, sourceX0=1)
+        result = self.study()
+        # Z0 == Z1, so both ground and three-phase faults see the same impedance.
+        expected = 7200 / abs(.1 + 1j)
+        self.assertEqual(len(result['faultBreaker']), 8)
+        for _, _, on, off, _ in result['faultBreaker']:
+            self.assertAlmostEqual(on, expected, delta=expected * .0005)
+            self.assertAlmostEqual(off, expected, delta=expected * .0005)
+
+    def test_ideal_source_warning_does_not_disturb_the_fault_solve(self):
+        self.inputs.update(sourceR1='', sourceX1='', sourceR0='', sourceX0='')
+        result = self.study()
+        self.assertTrue(any('ideal source' in note for note in result['notes']))
+        self.assertEqual(len(result['faultBreaker']), 8)
+        for _, _, on, off, _ in result['faultBreaker']:
+            self.assertGreater(min(on, off), 7200)
+
     def test_single_phase_has_no_unfaulted_voltage_to_screen(self):
         for key in ('3', '4', '7', '8', '9'):
             self.tree[key]['phases'] = 'C'
