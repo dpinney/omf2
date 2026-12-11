@@ -95,12 +95,14 @@ Download the raw files below the charts. In `allOutputData.json`, `eventHours` l
 
 The season starts on the first day of the starting month and ends on the last day of the ending month. A November–February program covers 120 days in the 365-day demand file. CPP and PTR rank the days in that season by their highest hourly demand and select the requested number of distinct event days. Ties go to the earliest day in the input file.
 
-For CPP and PTR, PRISM calculates separate responses for event days and ordinary days. For each group, it applies the same two elasticities.
+PRISM applies the two elasticities separately to each day using that day's historical load. CPP and PTR use the applicable event or ordinary prices for that day.
 
 - When both periods have load, the new ratio of average peak to off-peak use equals the original ratio times (peak price / off-peak price) raised to the substitution elasticity.
 - New daily energy equals original daily energy times (new load-weighted average price / flat retail rate) raised to the daily elasticity.
 
 The model splits the new daily energy using this ratio and applies each percentage change to the corresponding hours. Hours with zero historical demand remain at zero. For TOU, the model calculates one response to the load-weighted price across all 24 hours. It multiplies each hour’s historical use by its relative price raised to the substitution elasticity and scales those values to the new energy total. A uniform price change therefore affects total consumption through daily elasticity alone. The billing calculation uses the actual TOU price in every in-season hour.
+
+At zero daily elasticity, each day retains its own energy total. For example, consider two days with 40 and 60 kWh of peak use, respectively, out of 100 kWh each. At twice the off-peak price and a substitution elasticity of −1, the new peak shares are 25 and 42.86 kWh. Each day's off-peak use fills the balance to 100 kWh.
 
 Modified demand is the participating share of the PRISM load plus the nonparticipating share of the original load.
 
