@@ -146,7 +146,7 @@ button, input[type='submit'], label.fileButton {
 	padding: 4px;
 	margin-right:3px;
 	font-size:small;
-	background:seagreen;
+	background:#216e46;
 	-webkit-border-radius: 5px;
 	-moz-border-radius: 5px;
 	border-radius: 5px;
@@ -160,7 +160,7 @@ input[readonly="out"], input[out], textarea[out] {
 	background-color: white;
 	text-align: left;
 	font-style: italic;}
-button:hover, input[type='submit']:hover {background:mediumseagreen;}
+button:hover, input[type='submit']:hover {background:#155333;}
 div#input {margin-top: 0px;}
 div.shortInput {
 	width: 323px;
@@ -337,8 +337,8 @@ table#detailsTable th, table#detailsTable td {
 /**********************************************
 LINKS
 **********************************************/
-a {text-decoration:none; color:mediumseagreen;cursor: hand;}
-a:visited {color:seagreen;}
+a {text-decoration:none; color:#216e46;cursor: pointer;}
+a:visited {color:#155333;}
 
 /**********************************************
 MODAL DIALOGS
@@ -370,7 +370,7 @@ MODAL DIALOGS
 #modalCancel{
 	width:45px;
 	font-size:small;
-	background:seagreen;
+	background:#216e46;
 	-webkit-border-radius: 5px;
 	-moz-border-radius: 5px;
 	border-radius: 5px;
@@ -538,7 +538,7 @@ button.omfFileChooserButton {
 span.omfFileChooserEdited {
 	font-size: small;
 	font-style: italic;
-	color: seagreen;
+	color: #216e46;
 	margin-left: 4px;
 }
 
