@@ -37,6 +37,14 @@ class VoltageCapacityTests(unittest.TestCase):
                 name = meter.busname.iloc[0]
                 self.assertAlmostEqual(capacity[name], 126 - meter.v_reading[self.day].max())
 
+    def test_leading_load_retains_the_sign_of_measured_kvar(self):
+        static = self.meter('leading', -.75 * self.kw)
+        sign = np.random.default_rng(46).choice([-1, 1], len(self.kw))
+        switching = self.meter('switched', sign * .75 * self.kw)
+        result = self.solve(pd.concat([static, switching]))
+        for frame in (static, switching):
+            self.assertAlmostEqual(result[frame.busname.iloc[0]], 126 - frame.v_reading[self.day].max())
+
     def test_runs_log_to_independent_model_directories(self):
         for _ in range(2):
             with tempfile.TemporaryDirectory() as model:

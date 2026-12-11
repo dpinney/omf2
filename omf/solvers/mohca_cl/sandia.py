@@ -252,7 +252,9 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             fixed_data['S'] = -1 * np.sqrt(
                 fixed_data['P']**2 + fixed_data['Q']**2
             )
-            fixed_data['PF'] = fixed_data['P'] / fixed_data['S']
+            # Retain the sign of Q/P to distinguish leading and lagging loads.
+            magnitude = fixed_data['P'].abs() / fixed_data['S'].abs()
+            fixed_data['PF'] = magnitude.where(fixed_data['P'] * fixed_data['Q'] >= 0, -magnitude)
             fixed_data['q_diff'] = fixed_data['Q'].diff()
             fixed_data['pf_diff'] = abs(fixed_data['PF'].diff())
 
@@ -313,15 +315,18 @@ def _hosting_cap(input_csv_path, output_csv_path, der_pf, vv_x, vv_y, load_pf_es
             )
             logger.warning(warning_str)
 
-            # Differences detect a constant PF. Its level, not its rate of
-            # change, determines this meter's reactive-to-real load ratio.
-            meter_pf = fixed_data['PF'].mean() if has_static_pf else load_pf_est
+            if has_static_pf:
+                # Recover the measured Q/P slope, including capacitive compensation.
+                p, q = clean_df['P'], clean_df['Q']
+                kvar_per_kw = p.dot(q) / p.dot(p)
+            else:
+                kvar_per_kw = np.tan(np.arccos(load_pf_est))
 
             filtered_p_noq = clean_df.p_diff[fit]
             filtered_v_dif_noq = clean_df.v_diff[fit]
 
             # calculate the constant offset factor,
-            const_xrpf = (1+xr_est*np.tan(np.arccos(meter_pf)))
+            const_xrpf = 1 + xr_est * kvar_per_kw
 
             # apply to offset factor
             filtered_p_noq_offset = const_xrpf * filtered_p_noq

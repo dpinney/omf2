@@ -355,11 +355,13 @@ def get_est_xfmr_measurements(input_data, Final_results):
             # with the highest average voltage will be selected.
 
             # only consider time points with forward power flow
-            filter_keep = (xfmr_p_kw_sum > 0) & (xfmr_q_kvar_sum > 0)
+            # Real power determines import. Compensated loads can import kW
+            # while exporting kvar.
+            filter_keep = (xfmr_p_kw_sum > 0) & np.isfinite(xfmr_q_kvar_sum)
 
             # create list of all combinations of customer buses
             idx_array = np.arange(0, len(bus_list), 1)
-            combinations = list(itertools.combinations(idx_array, 2))
+            combinations = list(itertools.combinations(idx_array, 2)) if filter_keep.any() else []
 
             # pre-allocation to estimate V measurements at Xfmr LV terminals
             xfmr_v_est_all = np.full(
@@ -451,9 +453,12 @@ def get_est_xfmr_measurements(input_data, Final_results):
 
             # select the combination that resulted in the estimate with the
             # highest average voltage
-            mean_v_est_filtered = np.mean(xfmr_v_est_all_filtered, axis=0)
-            idx_max_mean_v_est = np.argmax(mean_v_est_filtered)
-            xfmr_v_est_final = xfmr_v_est_all[:, idx_max_mean_v_est]
+            if combinations:
+                mean_v_est_filtered = np.mean(xfmr_v_est_all_filtered, axis=0)
+                idx_max_mean_v_est = np.argmax(mean_v_est_filtered)
+                xfmr_v_est_final = xfmr_v_est_all[:, idx_max_mean_v_est]
+            else:
+                xfmr_v_est_final = np.full(len(temp_df), np.nan)
 
             # fill in the temporary df for this xfmr with the summed P and Q
             # values and the estimated voltages
@@ -525,8 +530,8 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
             ix2 = q2_var / v2_v
 
             # filter for only forward power flow time points
-            filter_target_has_forward_power = (p1_w > 0) & (q1_var > 0)
-            filter_nearby_has_forward_power = (p2_w > 0) & (q2_var > 0)
+            filter_target_has_forward_power = (p1_w > 0) & np.isfinite(ir1) & np.isfinite(ix1)
+            filter_nearby_has_forward_power = (p2_w > 0) & np.isfinite(ir2) & np.isfinite(ix2)
             filter_final = (filter_target_has_forward_power & filter_nearby_has_forward_power)
             if not filter_final.any():
                 continue
@@ -555,9 +560,12 @@ def get_xfmr_sizes(df_xfmr_info, df_xfmr_estimated, xf_lookup):
                 ix2_filtered),
                 axis=1)
 
-            # apply linear fit (v1-v2 = ir1*r1 + ix1*x1 + ir2*r2 + ix2*x2)
+            # A constant target Q/P leaves R and X indistinguishable. Only
+            # match a catalog rating when both target coefficients are identifiable.
             f_r1x1r2x2 = linear_model.LinearRegression(fit_intercept=False)
             f_r1x1r2x2.fit(x_data, y_data)
+            if f_r1x1r2x2.rank_ - np.linalg.matrix_rank(x_data[:, 2:]) < 2:
+                continue
 
             # calculate the fit of the model
             y_pred = f_r1x1r2x2.predict(x_data)
