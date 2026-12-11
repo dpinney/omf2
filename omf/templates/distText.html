@@ -557,25 +557,23 @@ function saveFile(file) {
         contentType: false,
     });
     const modal = createProgressModal();
-    // if (file === gReadFile) {
+    postRequest.fail(function(xhr) {
+        modal.clearAndAddMessage(xhr.status === 409
+            ? 'Wait for the model to finish before saving changes.'
+            : 'The server raised an internal exception during the save operation.');
+        modal.finish();
+    });
     if (!fileNeedsSave()) {
         modal.clearAndAddMessage('Re-saving the data from your most recent save...');
         postRequest.done(function() {
             modal.clearAndAddMessage('Success. Your data was restored to the most recent save.');
             modal.finish();
-        }).fail(function() {
-            modal.clearAndAddMessage('The server raised an internal exception during the save operation.');
-            modal.finish();
         });
-    // } else if (file === gWriteFile) {
-    } else if (fileNeedsSave()) {
+    } else {
         modal.clearAndAddMessage('Saving changes to your file...');
         postRequest.done(function() {
             modal.hide();
             gReadFile = deepCopy(file);
-        }).fail(function() {
-            modal.clearAndAddMessage('The server raised an internal exception during the save operation.');
-            modal.finish();
         });
     }
 }

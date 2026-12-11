@@ -59,6 +59,7 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 		omdObj = json.load(jsonFile)
 	omdName = basename(omdPath)
 	feederObj = omdObj['tree']
+	omdObj['attachments'] = feeder.resolveAmiAttachments(feederObj, omdObj.get('attachments'))
 	amiData = amiImport(amiPath)
 	# Make the output directory.
 	if not os.path.isdir(outputDir):
@@ -105,7 +106,7 @@ def writeNewGlmAndPlayers(omdPath, amiPath, outputDir):
 			path = pJoin(outputDir, filename)
 			createPlayerFile(readings, name, phase, path)
 			with open(path) as player:
-				omdObj.setdefault('attachments', {})[filename] = player.read()
+				omdObj['attachments'][filename] = player.read()
 			keys = existing.get((name, prop, filename), [])
 			if kind == 'triplex_load':
 				# SCADA can convert a previously metered triplex_node to a triplex_load.

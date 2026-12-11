@@ -1575,6 +1575,11 @@ def newModel(modelType, modelName):
 	return redirect(url_for('showModel', owner=User.cu(), modelName=modelName))
 
 
+def _model_inputs_in_use(model_dir):
+	'''A solver may still be using the files after its parent model process has gone away.'''
+	return any(Path(model_dir, name).exists() for name in ('PPID.txt', 'PID.txt'))
+
+
 @app.route("/runModel/", methods=["POST"])
 @login_required
 @write_permission_function
@@ -1590,7 +1595,7 @@ def runModel():
 	pData.pop("viewers", None)
 	pData.pop("_omfDeleteFile", None)
 	modelDir = path_manager.join("data", "Model", user, modelName)
-	if models.__neoMetaModel__.getStatus(modelDir) == 'running':
+	if _model_inputs_in_use(modelDir):
 		return 'The model is already running', 409
 	# Each <x>DataFileName field names an input file in the model folder, so keep it a plain file name there. A model
 	# saved before x became an upload kept the file's text in allInputData under x or xData (demandCurve, outageData).
@@ -2641,6 +2646,8 @@ def saveFile(owner, modelName, fileName):
 		return 'Reserved filename', 400
 	payload = request.form['fileContents']
 	model_dir = path_manager.join("data", "Model", owner, modelName)
+	if _model_inputs_in_use(model_dir):
+		return 'Wait for the model to finish before saving changes.', 409
 	_cleanup_error_files(model_dir)
 	_cancel_pid_processes(model_dir)
 	mode = 'r+' if os.path.isfile(file_file) else 'w'

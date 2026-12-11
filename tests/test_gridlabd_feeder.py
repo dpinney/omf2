@@ -1,8 +1,10 @@
 """Round trips and graph operations on feeder trees from GLM and JSON."""
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from omf.solvers.gridlabd import feeder
+from omf.solvers.gridlabd import feeder, loadModelingAmi
 
 
 class FeederTests(unittest.TestCase):
@@ -53,3 +55,28 @@ class FeederTests(unittest.TestCase):
         empty = {}
         feeder.insert(empty, {'omftype': 'module', 'argument': 'powerflow'})
         self.assertEqual(empty['0']['argument'], 'powerflow')
+
+    def test_legacy_ami_export_and_reimport_prefer_actual_player_filename(self):
+        name = 'player_site_A.csv'
+        tree = {'1': dict(object='load', name='site'),
+                '2': dict(object='player', parent='site', property='constant_power_A', file=name)}
+        old = '2020-01-01 00:00:00 GMT,15+-3j'
+        attachments = {name + '.player': old, 'other.csv.player': 'unrelated'}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            omd = root / 'feeder.omd'
+            omd.write_text(json.dumps({'tree': tree, 'attachments': attachments}))
+            feeder.omdToGlm(omd, root)
+            self.assertEqual((root / name).read_text(), '2020-01-01 00:00:00 GMT,15-3j')
+            self.assertEqual((root / 'other.csv.player').read_text(), 'unrelated')
+            self.assertEqual(json.loads(omd.read_text())['attachments'], attachments)
+            feeder.writeAttachments(root, {**attachments, name: 'current'}, tree)
+            self.assertEqual((root / name).read_text(), 'current')
+
+            readings = root / 'meter.csv'
+            readings.write_text('meterName,phase,readDateTime,wh,var\nsite,A,2020-01-01 00:00:00 GMT,42,5\n')
+            loadModelingAmi.writeNewGlmAndPlayers(omd, readings, root / 'amiOutput')
+            saved = json.loads(omd.read_text())
+            self.assertEqual(saved['attachments'], {name: '2020-01-01 00:00:00 GMT,42+5j\n',
+                                                    'other.csv.player': 'unrelated'})
+            self.assertEqual([o['file'] for o in saved['tree'].values() if o.get('object') == 'player'], [name])

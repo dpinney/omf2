@@ -201,9 +201,6 @@ def work(modelDir, inputDict):
 			output['failures']['feeder_' + feederName] = {'stderr': error}
 			if prepared:
 				(folder / 'stderr.txt').write_text(error)
-		finally:
-			if prepared:
-				(folder / 'PID.txt').unlink(missing_ok=True)
 	if not output['numOfFeeders']:
 		errors = "\n".join(f"{key[7:]}: {report['stderr']}" for key, report in output['failures'].items())
 		raise RuntimeError("No feeders completed.\n" + errors)

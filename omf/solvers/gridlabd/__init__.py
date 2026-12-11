@@ -5,6 +5,7 @@ analyses.
 
 import sys, os, subprocess, platform, re, datetime, shutil, traceback, math, time, tempfile, json, csv
 from os.path import join as pJoin
+from pathlib import Path
 from copy import deepcopy
 
 # OMF imports.
@@ -203,6 +204,8 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 	if sys.platform == 'darwin' and not mac_check:
 		return runToCompletionForMacOS(feederTree, attachments=attachments, keepFiles=keepFiles, workDir=workDir, glmName=glmName, gldBinary=gldBinary)
 	temporary = tempfile.TemporaryDirectory() if not workDir and not keepFiles else None
+	ownedMarker = None
+	pid = ''
 	try:
 		#Runs standard gridlabd binary if binary is not specified, runs gldBinary parameter path if specified. 
 		#gldBinary must be path to binary
@@ -222,18 +225,26 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 				del localTree[key]["longitude"]
 			except:
 				pass # No lat lons.
+		# Reserve the directory before writing any input or truncating the previous logs.
+		marker = Path(workDir, 'PID.txt')
+		try:
+			marker.touch(exist_ok=False)
+		except FileExistsError:
+			return {'stderr': 'ERROR: GridLAB-D is already running in this folder.'}
+		ownedMarker = marker
 		# Write attachments and glm.
-		feeder.writeAttachments(workDir, attachments)
+		feeder.writeAttachments(workDir, attachments, localTree)
 		glmString = feeder.sortedWrite(localTree)
 		if not glmName:
 			glmName = "main." + datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S') + ".glm"
 		with open(pJoin(workDir, glmName),'w') as glmFile:
 			glmFile.write(glmString)
 		# RUN GRIDLABD IN FILESYSTEM (EXPENSIVE!) 
-		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr, open(pJoin(workDir,'PID.txt'),'w') as pidFile:
+		with open(pJoin(workDir,'stdout.txt'),'w') as stdout, open(pJoin(workDir,'stderr.txt'),'w') as stderr:
 			# MAYBEFIX: turn standerr WARNINGS back on once we figure out how to supress the 500MB of lines gridlabd wants to write...
 			proc = subprocess.Popen([binaryName, '-w', glmName], cwd=workDir, stdout=stdout, stderr=stderr)
-			pidFile.write(str(proc.pid))
+			pid = str(proc.pid)
+			marker.write_text(pid)
 		returnCode = proc.wait()
 		# Do not report old or partial recorder data after a failed solve.
 		if returnCode:
@@ -253,6 +264,13 @@ def runInFilesystem(feederTree, attachments=[], keepFiles=False, workDir=None, g
 			stderrFile.write(trace)
 		return {"stderr":trace}
 	finally:
+		# Keep a replacement marker if this run was cancelled and another started.
+		if ownedMarker is not None:
+			try:
+				if ownedMarker.read_text() == pid:
+					ownedMarker.unlink()
+			except FileNotFoundError:
+				pass
 		if temporary:
 			temporary.cleanup()
 

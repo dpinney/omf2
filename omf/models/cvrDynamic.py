@@ -103,8 +103,6 @@ def work(modelDir,inputDict):
 	simStartDate = inputDict['simStart']
 	feeder.adjustTime(localTree,HOURS,'hours',simStartDate)
 	output = gridlabd.runInFilesystem(localTree, attachments, keepFiles=False,workDir=modelDir)
-	try: os.remove(pJoin(modelDir,'PID.txt'))
-	except: pass
 	p = output['Zregulator.csv']['power_in.real']
 	q = output['Zregulator.csv']['power_in.imag']
 	time_delay_reg = next((obj.get('time_delay', '30.0') for obj in localTree.values()
@@ -133,7 +131,6 @@ def work(modelDir,inputDict):
 	#running powerflow analysis via gridalab after attaching a regulator
 	feeder.adjustTime(localTree,HOURS,'hours',simStartDate)
 	output1 = gridlabd.runInFilesystem(localTree,attachments,keepFiles=True,workDir=modelDir)
-	os.remove(pJoin(modelDir,'PID.txt'))
 	pnew = output1['NewZregulator.csv']['power_in.real']
 	qnew = output1['NewZregulator.csv']['power_in.imag']
 	#total real and imaginary losses as a function of time
@@ -465,7 +462,6 @@ def _quickEstimate(modelDir, inputDict, tree, attachments):
 				for phase in 'ABC':
 					tree[regConfIndex]['tap_pos_' + phase] = str(baselineTap - max(lower, 0))
 			output = gridlabd.runInFilesystem(tree, attachments=attachments, keepFiles=True, workDir=modelDir)
-			os.remove(pJoin(modelDir,'PID.txt'))
 			p = output['Zregulator.csv']['power_in.real'][0]
 			q = output['Zregulator.csv']['power_in.imag'][0]
 			lossTotal = 0.0

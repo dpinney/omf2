@@ -212,17 +212,29 @@ class BackgroundJobTests(unittest.TestCase):
             worker.assert_not_called()
         self.assertEqual(result.read_text(), 'original')
 
-    def test_resubmission_cannot_overwrite_inputs_of_a_running_model(self):
-        (self.model / 'PPID.txt').write_text('123')
-        inputs = self.model / 'allInputData.json'
-        before = inputs.read_bytes()
-        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'):
-            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
-                'modelType': 'transmission', '_omfDeleteFile': 'case9.omt'})
-            self.assertEqual(response.status_code, 409)
+    def test_reruns_and_text_saves_leave_running_models_and_solvers_alone(self):
+        (self.model / 'case.dss').write_text('original')
+        (self.model / 'error.txt').write_text('diagnostic')
+        (self.model / 'APID.txt').write_text('12345')
+        def snapshot():
+            return {path.name: path.read_bytes() for path in self.model.iterdir()}
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'), \
+                patch.object(web.os, 'kill') as kill:
+            for marker in ('PPID.txt', 'PID.txt'):
+                with self.subTest(marker=marker):
+                    path = self.model / marker
+                    path.write_text('123')
+                    before = snapshot()
+                    response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
+                        'modelType': 'transmission', '_omfDeleteFile': 'case.dss',
+                        'new.csv': (io.BytesIO(b'data'), 'new.csv')})
+                    self.assertEqual(response.status_code, 409)
+                    response = self.post('/saveFile/owner/tx/case.dss', {'fileContents': 'edit'})
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(snapshot(), before)
+                path.unlink()
             start.assert_not_called()
-        self.assertEqual(inputs.read_bytes(), before)
-        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+            kill.assert_not_called()
 
     def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
         inputs = self.model / 'allInputData.json'
