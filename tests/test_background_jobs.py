@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,6 +136,29 @@ class BackgroundJobTests(unittest.TestCase):
         response = self.post('/duplicateModel/owner/tx/', {'newName': 'tx'})
         self.assertEqual(response.status_code, 409)
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+
+    def test_folder_downloads_are_independent_and_keep_the_users_zip(self):
+        url = '/downloadModelData/owner/tx/results'
+        (self.model / 'results.zip').write_bytes(b'user file')
+        folder = self.model / 'results'
+        (folder / 'empty').mkdir(parents=True)
+        data = folder / 'output.csv'
+        data.write_bytes(b'first')
+        if os.name != 'nt':
+            (folder / 'link').symlink_to(self.model / 'results.zip')
+        before = set(self.model.iterdir())
+        with self.client.get(url) as first:
+            data.write_bytes(b'second')
+            with self.client.get(url) as second:
+                for response, expected in [(first, b'first'), (second, b'second')]:
+                    self.assertEqual(response.mimetype, 'application/zip')
+                    self.assertEqual(len(response.data), response.content_length)
+                    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                        self.assertEqual(set(archive.namelist()), {'empty/', 'output.csv'})
+                        self.assertEqual(archive.read('output.csv'), expected)
+        self.assertEqual(set(self.model.iterdir()), before)
+        with self.client.get(url + '.zip') as original:
+            self.assertEqual(original.data, b'user file')
 
     def test_weather_file_failure_ends_polling_and_reports_the_error(self):
         (self.model / 'f.omd').write_text('{"tree": {}, "attachments": {}}')

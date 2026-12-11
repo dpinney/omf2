@@ -155,3 +155,15 @@ class ModelLifecycleTests(unittest.TestCase):
         lifecycle.cancel(self.model)
         kill.assert_called_once_with(self.pid, 15)
         self.assertEqual(set(self.model.iterdir()), {self.inputs})
+
+    def test_csv_surplus_fields_cannot_shift_measurements_into_the_index(self):
+        path = self.model / 'measurements.csv'
+        for rows in ('1,5\n2,7', '1,5,9\n2,7,10', '1\n2,7'):
+            path.write_text('kW\n' + rows)
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                lifecycle.csvValidateAndLoad(path, nrows=2)
+        path.write_text('meter,kW\n"South, East",7\n')
+        self.assertEqual(lifecycle.csvValidateAndLoad(path, nrows=1, ncols=None,
+                         dtypes=[str, float], return_type='dict'), [{'meter': 'South, East', 'kW': 7.0}])
+        with self.assertRaisesRegex(AssertionError, 'dtypes'):
+            lifecycle.csvValidateAndLoad(path, nrows=1, ncols=None, dtypes=[str])
