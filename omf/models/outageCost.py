@@ -121,6 +121,9 @@ def faultData(mc, start, test, durTime, duration, row, compType, durCause, cause
 	"""
 	if (test == 'dependent' and 'Finish' in mc.columns and 'Start' in mc.columns):
 		thisDuration = datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Finish'], '%Y-%m-%d %H:%M:%S')) - datetime_to_float(datetime.datetime.strptime(mc.loc[row, 'Start'], '%Y-%m-%d %H:%M:%S'))
+		# A negative mean with zero variance would never yield a nonnegative draw.
+		if thisDuration < 0:
+			raise ValueError('Each outage needs a start and a finish at or after the start.')
 	else:
 		thisDuration = None
 	causefault = (mc.loc[row, 'Cause'], mc.loc[row, 'Fault Type'])
@@ -310,6 +313,10 @@ def heatMap(mc, test):
 
 	return heatMap, durCause, durTime, durLocation
 
+class _NoMatchingOutages(ValueError):
+	"""No outage history is available for the requested fault generation."""
+
+
 def _generationRows(pathToCsv):
 	"""Preserve meter IDs and cause codes through synthetic sampling and duration fitting."""
 	mc = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
@@ -323,7 +330,7 @@ def _generationRows(pathToCsv):
 		mc['Location'].str.strip().ne('') & mc['Component Type'].str.strip().ne(''))
 	mc = mc.loc[usable].reset_index(drop=True)
 	if mc.empty:
-		raise ValueError('Fault generation requires a row with a location, component type and fault type.')
+		raise _NoMatchingOutages('Fault generation requires a row with a location, component type and fault type.')
 	return mc
 
 def randomFault(pathToCsv, faultsGenerated, test, depDist):
@@ -496,14 +503,14 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 	'Function that generates a DataFrame with a set of faults based on an original set of data and which selects the location using the lattice method'
 	# Create heatmaps for location and the other three parameters
 	mc = _generationRows(pathToCsv)
+	# All Components permits any feeder line with matching outage history.
+	observed = set(mc['Component Type'])
+	if component != 'All' and component not in observed:
+		raise _NoMatchingOutages(f'No recorded outages for component type {component}.')
 	# create a DataFrame with the line name and the coordinates of its edges
 	with open(pathToOmd) as inFile:
 		tree = json.load(inFile)['tree']
 	outageMap = geo.omdGeoJson(pathToOmd, conversion = False)
-	# All Components permits any feeder line with matching outage history.
-	observed = set(mc['Component Type'])
-	if component != 'All' and component not in observed:
-		raise ValueError(f'No recorded outages for component type {component}.')
 	lineTypes = {}
 	with open(workDir + '/lines.csv', mode='w', newline='') as lines:
 
@@ -521,7 +528,7 @@ def randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerate
 
 	lines.close()
 	if not lineTypes:
-		raise ValueError('No feeder lines match the selected component type and outage history.')
+		raise _NoMatchingOutages('No feeder lines match the selected component type and outage history.')
 	lines = pd.read_csv(workDir + '/lines.csv', dtype=str, keep_default_na=False)
 
 	lines['component_type'] = lines['line_name'].map(lineTypes)
@@ -797,15 +804,20 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 			row += 1
 
 	# generate new fault data if the user requests
+	mc1 = None
+	generationNote = ''
 	if generateRandom == '2':
 		gridLines = int(gridLinesStr)
 		faultsGenerated = int(faultsGeneratedStr)
-		mc1 = randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, componentTypeFilter, depDist)
-	if generateRandom == '1':
+		try:
+			mc1 = randomFaultsRefined(pathToCsv, pathToOmd, workDir, gridLines, faultsGenerated, test, componentTypeFilter, depDist)
+		except _NoMatchingOutages as exc:
+			generationNote = f'Skipped the Lattice Method. {exc}'
+	elif generateRandom == '1':
 		faultsGenerated = int(faultsGeneratedStr)
 		mc1 = randomFault(pathToCsv, faultsGenerated, test, depDist)
 	# graph the generated faults if the user requests
-	if ((generateRandom == '2' or generateRandom == '1') and (graphData == '0' or graphData == '2')):
+	if mc1 is not None and graphData in ('0', '2'):
 		row = 0
 		row_count_mc1 = mc1.shape[0]
 		while row < row_count_mc1:
@@ -857,7 +869,7 @@ def outageCostAnalysis(pathToOmd, pathToCsv, workDir, generateRandom, graphData,
 	with open(pJoin(workDir,'geoDict.js'),'w') as outFile:
 		json.dump(outageMap, outFile, indent=4)
 
-	return {'timeline': _timeline(mc), 'timeline1': timeline1, 'reliability': reliability}
+	return {'timeline': _timeline(mc), 'timeline1': timeline1, 'reliability': reliability, 'generationNote': generationNote}
 
 
 def _timeline(outages):
@@ -913,6 +925,7 @@ def work(modelDir, inputDict):
 		pathToData1)
 	
 	outData['reliability'] = plotOuts['reliability']
+	outData['generationNote'] = plotOuts['generationNote']
 	with open(pJoin(modelDir,'statsCalc.html'),'rb') as inFile:
 		outData['statsHtml'] = inFile.read().decode()
 	with open(pJoin(modelDir,'flisrStatsCalc.html'),'rb') as inFile:
