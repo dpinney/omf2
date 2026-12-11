@@ -67,6 +67,25 @@ class DemandResponseTests(unittest.TestCase):
         self.assertAlmostEqual(out['DRCase'][1], 87600 - rebate)
         self.assertAlmostEqual(out['DRCase'][0], 876000)
 
+    def test_each_day_responds_to_its_own_usage_and_prices(self):
+        profiles = [[150] * 12 + [50] * 12, [50] * 12 + [150] * 12] * 2
+        load = [kw for day in profiles for kw in day] + [0] * (8760 - 96)
+        self.curve.write_text(''.join(f'{kw}\n' for kw in load))
+        rates = ','.join(['0.4'] * 12 + ['0.1'] * 12)
+        for program in ('2tierCPP', 'PTR', '24hourly'):
+            for elasticity in (0, -1):
+                with self.subTest(program=program, elasticity=elasticity):
+                    out = self.simulate(rateStruct=program, rate24hourly=rates, rateCPP='0.4',
+                                        ratePTR='0.3', PeakRate='0.4', stopHour='11',
+                                        LoadunderManagement='100', SubstitutionPriceElasticity='-1',
+                                        DailyPriceElasticity=str(elasticity))
+                    for day, profile in enumerate(profiles):
+                        peak, off = sum(profile[:12]), sum(profile[12:])
+                        average_price = (peak * 0.4 + off * 0.1) / sum(profile)
+                        after = out['modifiedLoad'][24 * day:24 * (day + 1)]
+                        self.assertAlmostEqual(sum(after), sum(profile) * (average_price / 0.1) ** elasticity)
+                        self.assertAlmostEqual(sum(after[:12]) / sum(after[12:]), peak / off / 4)
+
     def test_all_event_days_and_empty_groups(self):
         february = dict(startMonth='2', stopMonth='2')
         out = self.simulate(**february, numCPPDays='28', stopHour='23',

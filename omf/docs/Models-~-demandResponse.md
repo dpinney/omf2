@@ -95,7 +95,7 @@ Download the raw files below the charts. In `allOutputData.json`, `eventHours` l
 
 The season starts on the first day of the starting month and ends on the last day of the ending month. A November–February program covers 120 days in the 365-day demand file. CPP and PTR rank the days in that season by their highest hourly demand and select the requested number of distinct event days. Ties go to the earliest day in the input file.
 
-For CPP and PTR, PRISM calculates separate responses for event days and ordinary days. For each group, it applies the same two elasticities.
+For CPP and PTR, PRISM uses event prices on event days and ordinary prices on other days. It applies the two elasticities separately to each day's demand profile.
 
 - When both periods have load, the new ratio of average peak to off-peak use equals the original ratio times (peak price / off-peak price) raised to the substitution elasticity.
 - New daily energy equals original daily energy times (new load-weighted average price / flat retail rate) raised to the daily elasticity.

@@ -114,18 +114,31 @@ def _readDemand(path):
 	return demand
 
 
-def _multipliers(on, off, peakRate, offRate, flat, substitution, daily):
-	"""PRISM's peak and off-peak usage ratios, expressed using group energy totals."""
-	total = on + off
-	if not total or peakRate == offRate == flat:
-		return 1, 1
-	# The substitution elasticity scales the ratio of peak to off-peak usage.
-	# Normalize that split to the daily response without dividing by an empty group.
-	ratio = (peakRate / offRate) ** substitution
-	averageRate = (on * peakRate + off * offRate) / total
-	newTotal = total * (averageRate / flat) ** daily
-	offFactor = newTotal / (on * ratio + off)
-	return ratio * offFactor, offFactor
+def _applyDailyRates(p, days, prices, billedPrices, suffix):
+	"""Allocate each day's price response to hours and summarize energy by hour."""
+	flat = p['rateFlat']
+	before = [0.0] * 24
+	after = [0.0] * 24
+	if not days:
+		return before, after
+	weights = [(price / flat) ** p['elasticitySub' + suffix] for price in prices]
+	priceChange = any(price != flat for price in prices)
+	for day in days:
+		usage = p['origLoad'][day:day + 24]
+		total = math.fsum(usage)
+		adjusted = usage
+		if total and priceChange:
+			average = math.fsum(kwh * price for kwh, price in zip(usage, prices)) / total
+			target = total * (average / flat) ** p['elasticityDaily' + suffix]
+			weighted = [kwh * weight for kwh, weight in zip(usage, weights)]
+			scale = target / math.fsum(weighted)
+			adjusted = [kwh * scale for kwh in weighted]
+		p['modLoad'][day:day + 24] = adjusted
+		p['billingRates'][day:day + 24] = billedPrices
+		for hour in range(24):
+			before[hour] += usage[hour]
+			after[hour] += adjusted[hour]
+	return before, after
 
 
 def prism(prismDRDict):
@@ -163,22 +176,9 @@ def prism(prismDRDict):
 		# reduces to the on/off ratios used by the two-tier model.
 		p['numHoursOn'], p['numHoursOff'] = 1, 23
 		p['hrsOn'], p['hrsOff'] = len(days), len(days) * 23
-		energy = [math.fsum(load[day + hour] for day in days) for hour in range(24)]
+		energy, adjusted = _applyDailyRates(p, days, rates, rates, 'WOCPP')
 		p['hourlyMonAvgkWh'] = [e / p['numMonths'] for e in energy]
-		total = math.fsum(energy)
-		factors = [1.0] * 24
-		if total and any(rate != flat for rate in rates):
-			average = math.fsum(e * rate for e, rate in zip(energy, rates)) / total
-			target = total * (average / flat) ** p['elasticityDailyWOCPP']
-			weights = [(rate / flat) ** p['elasticitySubWOCPP'] for rate in rates]
-			scale = target / math.fsum(e * weight for e, weight in zip(energy, weights))
-			factors = [weight * scale for weight in weights]
-		p['impactFactor24hourly'] = [factor - 1 for factor in factors]
-		for hour, (rate, factor) in enumerate(zip(rates, factors)):
-			for day in days:
-				i = day + hour
-				p['modLoad'][i] = load[i] * factor
-				p['billingRates'][i] = rate
+		p['impactFactor24hourly'] = [new / old - 1 if old else 0 for old, new in zip(energy, adjusted)]
 		return p
 
 	start, stop = p['startHour'], p['stopHour']
@@ -207,27 +207,23 @@ def prism(prismDRDict):
 		offRate = p['rateOffPeak']
 		if not (0 < peakRate < math.inf and 0 < offRate < math.inf):
 			raise ValueError("Peak and off-peak energy rates must be positive.")
-		on = math.fsum(sum(load[d + start:d + stop + 1]) for d in group)
-		off = math.fsum(sum(load[d:d + start]) + sum(load[d + stop + 1:d + 24]) for d in group)
-		for label, hours, energy in [('On', p['numHoursOn'], on), ('Off', p['numHoursOff'], off)]:
-			p[f'hrs{label}Peak{suffix}'] = hours * len(group)
-			p[f'hrs{label}PeakPerMonth{suffix}'] = hours * len(group) / p['numMonths']
+		peakHours = range(start, stop + 1)
+		prices = [peakRate if h in peakHours else offRate for h in range(24)]
+		billed = prices
+		if program == 'PTR' and suffix == 'WCPP':
+			billed = [flat if h in peakHours else offRate for h in range(24)]
+		energy, adjusted = _applyDailyRates(p, group, prices, billed, suffix)
+		for label, hours in [('On', peakHours), ('Off', [h for h in range(24) if h not in peakHours])]:
+			before = math.fsum(energy[h] for h in hours)
+			hourCount = len(hours) * len(group)
+			p[f'hrs{label}Peak{suffix}'] = hourCount
+			p[f'hrs{label}PeakPerMonth{suffix}'] = hourCount / p['numMonths']
 			key = label.lower() + 'Peak' + suffix
-			p[key + 'Energy'] = energy
-			p[key + 'MonAvgkWh'] = energy / p['numMonths']
-		if not group:
-			continue
-		onFactor, offFactor = _multipliers(on, off, peakRate, offRate, flat,
-			p['elasticitySub' + suffix], p['elasticityDaily' + suffix])
-		p['impactFactorOnPeak' + suffix] = onFactor - 1
-		p['impactFactorOffPeak' + suffix] = offFactor - 1
-		billedPeak = flat if program == 'PTR' and suffix == 'WCPP' else peakRate
-		for day in group:
-			for hour in range(24):
-				i = day + hour
-				isPeak = start <= hour <= stop
-				p['modLoad'][i] = load[i] * (onFactor if isPeak else offFactor)
-				p['billingRates'][i] = billedPeak if isPeak else offRate
+			p[key + 'Energy'] = before
+			p[key + 'MonAvgkWh'] = before / p['numMonths']
+			if group:
+				after = math.fsum(adjusted[h] for h in hours)
+				p[f'impactFactor{label}Peak{suffix}'] = after / before - 1 if before else 0
 	return p
 
 
