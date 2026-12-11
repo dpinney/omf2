@@ -29,6 +29,21 @@ class GridlabMultiResultsTests(unittest.TestCase):
                 "mean(voltage_12.mag)": [240], "std(voltage_12.mag)": [8]}
         return raw
 
+    def test_reverse_substation_link_and_four_quadrant_inverter(self):
+        def recorders(*args, **kwargs):
+            raw = self.recorders(*args, **kwargs)
+            stamp = raw["SwingKids_1.csv"]["# timestamp"]
+            raw["SwingKids_reverse.csv"] = {"# timestamp": stamp, "sum(power_out.real)": [-5000]}
+            raw["Inverter_pv.csv"] = {"# timestamp": stamp, "VA_Out.real": [2100]}
+            return raw
+
+        with patch.object(multi.gridlabd, "runInFilesystem", side_effect=recorders):
+            multi.runForeground(self.model, test_mode=True)
+        result = json.loads(self.results.read_text())["feeder_" + self.first]
+        self.assertEqual(result["billing"]["watts"], [6300])
+        self.assertEqual(result["Consumption"]["Power"], [6300])
+        self.assertEqual(result["Consumption"]["DG"], [2100])
+
     def test_voltage_statistics_and_optional_recorder(self):
         with patch.object(multi.gridlabd, "runInFilesystem", side_effect=self.recorders):
             multi.runForeground(self.model, test_mode=True)

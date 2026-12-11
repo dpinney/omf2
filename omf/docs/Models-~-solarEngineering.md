@@ -126,10 +126,10 @@ The still below is from an earlier version without line coloring.
 
 1. **Weather.** The zip code is mapped to the nearest same-state city with a TMY2 file. That file is copied into the model folder as `climate.tmy2`, which the feeder's climate object reads.
 2. **Recorders.** The model adds the following to the feeder:
-   - recorders on every regulator (taps), capacitor (switch states), inverter (per-phase power), wind turbine (voltages and currents) and the climate object;
+   - recorders on every regulator (taps), capacitor (switch states), inverter (total AC output for four-quadrant units and phase power for legacy units), wind turbine (voltages and currents) and the climate object;
    - collectors summing line and transformer losses;
    - a collector of triplex meter voltage minimum, mean, maximum and standard deviation;
-   - a collector of power flowing into the links attached to the swing bus;
+   - collectors measuring power at the swing-bus terminal of each connected link, regardless of link orientation;
    - a recorder at the swing bus (phase A voltage, real power and apparent power);
    - a recorder at the volt-var controller's measurement node, if the feeder has a controller;
    - hourly group recorders of node, triplex node and triplex meter voltages and of overhead and underground line currents, continuous ratings and flow direction, used for the map.

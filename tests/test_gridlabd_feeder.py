@@ -30,6 +30,25 @@ class FeederTests(unittest.TestCase):
                          ['profiler=1', 'iteration_limit=100000', '"a b.glm"', 'tape'])
         self.assertEqual(feeder.parse(feeder.sortedWrite(tree), False), tree)
 
+    def test_substation_collectors_measure_the_connected_terminal(self):
+        tree = feeder.parse("""
+            object node { name "source"; bustype SWING; };
+            object node { name backup; bustype SWING; };
+            object overhead_line { from source; to load1; };
+            object overhead_line { from load2; to source; };
+            object overhead_line { from source; to backup; };
+        """, False)
+        feeder.groupSwingKids(tree)
+        feeder.groupSwingKids(tree)
+        properties = [ob['property'] for ob in tree.values() if ob.get('object') == 'collector']
+        self.assertCountEqual(properties, [
+            'sum(power_in.real),sum(power_in.imag)',
+            'sum(power_out.real),sum(power_out.imag)',
+            'sum(power_in.real),sum(power_in.imag),sum(power_out.real),sum(power_out.imag)',
+        ])
+        self.assertEqual(feeder.swingPower({'sum(power_out.real)': [-2100, 1200]}), [2100, -1200])
+        self.assertEqual(feeder.swingPower({'sum(power_in.real)': [5100], 'sum(power_out.real)': [5000]}), [100])
+
     def test_insert_does_not_overwrite_a_numeric_key_on_save(self):
         tree = feeder.parse('module tape; module powerflow;', False)
         for source in (tree, json.loads(json.dumps(tree))):

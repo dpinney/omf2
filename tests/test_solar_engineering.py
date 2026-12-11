@@ -119,6 +119,15 @@ class SolarReportTests(unittest.TestCase):
         self.assertEqual(model._mapVoltages(tree, records),
                          [{'grid': 120, 'secondary': 117, 'lv': 120, 'home': 120}])
 
+    def test_meter_and_load_only_feeder_has_voltage_frames(self):
+        tree = {'1': dict(object='meter', name='grid', bustype='SWING', nominal_voltage='7200'),
+                '2': dict(object='load', name='customer', nominal_voltage='7200')}
+        records = {'aMeterVoltDump.csv': {'# timestamp': ['t1', 't2'], 'grid': [7200, 7200]},
+                   'bLoadVoltDump.csv': {'# timestamp': ['t1', 't2'], 'customer': [6840, 7020]}}
+        self.assertEqual(model._mapVoltages(tree, records),
+                         [{'grid': 120, 'customer': 114}, {'grid': 120, 'customer': 117}])
+        self.report(**{'aVoltDump.csv': {}, **records})
+
     def test_removed_inverter_does_not_carry_generation_into_a_rerun(self):
         # GridLAB-D's output loader reads every CSV left in the study folder.
         stamps = ['2023-01-01 00:00:00 UTC', '2023-01-01 01:00:00 UTC']

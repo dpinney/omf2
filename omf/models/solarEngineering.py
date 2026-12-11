@@ -27,6 +27,14 @@ feederEngine = 'GridLAB-D'
 tooltip = "The solarEngineering model shows users the technical system impacts of solar on a feeder including DG power generated, regulator tap changes, capacitor activation, and meter voltages. "
 hidden = False
 
+# GridLAB-D filters on exact classes. Meters, loads and triplex objects each
+# need a recorder for their own voltage properties.
+_MAP_CLASSES = (
+	('node', 'ABC', ''), ('meter', 'ABC', 'Meter'), ('load', 'ABC', 'Load'),
+	('triplex_node', '12', 'n'), ('triplex_meter', '12', 'm'), ('triplex_load', '12', 'l'),
+)
+
+
 def _timestamps(data):
 	"""Recorders and collectors use different GridLAB-D timestamp headers."""
 	return data.get('# timestamp') or data.get('# property.. timestamp', [])
@@ -44,10 +52,10 @@ def _consumption(recorders, steps):
 		if not filename.endswith('.csv'):
 			continue
 		if filename.startswith('SwingKids_'):
-			key, watts = 'Power', data['sum(power_in.real)']
+			key, watts = 'Power', feeder.swingPower(data)
 		elif filename.startswith('Inverter_'):
 			key = 'DG'
-			watts = vecSum(*(data[f'power_{p}.real'] for p in 'ABC'))
+			watts = feeder.inverterPower(data)
 		elif filename.startswith('Windmill_'):
 			key = 'DG'
 			# GridLAB-D records current into the turbine. Negate Re(V * conj(I)) for generation.
@@ -118,20 +126,6 @@ def work(modelDir, inputDict):
 	feeder.attachRecorders(tree, "TriplexLosses", None, None)
 	feeder.attachRecorders(tree, "TransformerLosses", None, None)
 	feeder.groupSwingKids(tree)
-	# Attach recorders for system voltage map:
-	stub = {'object':'group_recorder', 'group':'"class=node"', 'interval':3600}
-	for phase in ['A','B','C']:
-		copyStub = dict(stub)
-		copyStub['property'] = 'voltage_' + phase
-		copyStub['file'] = phase.lower() + 'VoltDump.csv'
-		tree[feeder.getMaxKey(tree) + 1] = copyStub
-	# Attach recorders for system voltage map, triplex:
-	stub = {'object':'group_recorder', 'group':'"class=triplex_node"', 'interval':3600}
-	for phase in ['1','2']:
-		copyStub = dict(stub)
-		copyStub['property'] = 'voltage_' + phase
-		copyStub['file'] = phase.lower() + 'nVoltDump.csv'
-		tree[feeder.getMaxKey(tree) + 1] = copyStub
 	# Attach current recorder for overhead_lines
 	currentStub = {'object':'group_recorder', 'group':'"class=overhead_line"', 'interval':3600}
 	for phase in ['A','B','C']:
@@ -166,18 +160,18 @@ def work(modelDir, inputDict):
 	ugCopyFlowStub['property'] = 'flow_direction'
 	ugCopyFlowStub['file'] = 'UG_line_flow_direc.csv'
 	tree[feeder.getMaxKey(tree) + 1] = ugCopyFlowStub
-	# And get meters for system voltage map:
-	stub = {'object':'group_recorder', 'group':'"class=triplex_meter"', 'interval':3600}
-	for phase in ['1','2']:
-		copyStub = dict(stub)
-		copyStub['property'] = 'voltage_' + phase
-		copyStub['file'] = phase.lower() + 'mVoltDump.csv'
-		tree[feeder.getMaxKey(tree) + 1] = copyStub
 	for key in tree:
 		if 'bustype' in tree[key].keys():
 			if tree[key]['bustype'] == 'SWING':
 				tree[key]['object'] = 'meter'
 				swingN = tree[key]['name']
+	classes = {obj.get('object', '').partition(':')[0] for obj in tree.values()}
+	for kind, phases, suffix in _MAP_CLASSES:
+		if kind in classes:
+			for phase in phases:
+				tree[feeder.getMaxKey(tree) + 1] = {'object': 'group_recorder',
+					'group': f'"class={kind}"', 'interval': 3600, 'property': 'voltage_' + phase,
+					'file': phase.lower() + suffix + 'VoltDump.csv'}
 	swingRecord = {'object':'recorder', 'property':'voltage_A,measured_real_power,measured_power','file':'subVoltsA.csv','parent':swingN, 'interval':60}
 	tree[feeder.getMaxKey(tree) + 1] = swingRecord
 	for key in tree:
@@ -203,7 +197,7 @@ def work(modelDir, inputDict):
 	for name, modified in previous.items():
 		if name in rawOut and os.stat(pJoin(modelDir, name)).st_mtime_ns == modified:
 			del rawOut[name]
-	if not _timestamps(rawOut.get('aVoltDump.csv', {})):
+	if not _mapTimestamps(rawOut):
 		raise RuntimeError("GridLAB-D returned no new voltage samples. Error log:\n" + rawOut.get('stderr', ''))
 	outData = {}
 	# Std Err and Std Out
@@ -298,16 +292,25 @@ def work(modelDir, inputDict):
 		outData['timeStamps'] = aggSeries(stamps, stamps, lambda x:x[0][0:7], 'months')
 	return outData
 
+def _mapTimestamps(rawOut):
+	for _, phases, suffix in _MAP_CLASSES:
+		stamps = _timestamps(rawOut.get(phases[0].lower() + suffix + 'VoltDump.csv', {}))
+		if stamps:
+			return stamps
+	return []
+
+
 def _mapVoltages(tree, rawOut):
 	"""Average the recorded phase magnitudes on each node's own 120 V base."""
-	dumps = [rawOut.get(phase + 'VoltDump.csv', {}) for phase in ('a', 'b', 'c', '1n', '2n', '1m', '2m')]
+	dumps = [rawOut.get(phase.lower() + suffix + 'VoltDump.csv', {})
+		for _, phases, suffix in _MAP_CLASSES for phase in phases]
 	names = set().union(*dumps) - {'# timestamp', '# property.. timestamp'}
 	bases = voltageDrop._nominalVolts(tree, names)
 	for obj in tree.values():
-		if obj.get('object') in ('triplex_node', 'triplex_meter') and not obj.get('nominal_voltage'):
+		if obj.get('object') in ('triplex_node', 'triplex_meter', 'triplex_load') and not obj.get('nominal_voltage'):
 			bases[obj.get('name', '').strip("'\"")] = 120
 	frames = []
-	for step in range(len(_timestamps(dumps[0]))):
+	for step in range(len(_mapTimestamps(rawOut))):
 		frame = {}
 		for name in names:
 			magnitudes = [stringToMag(dump[name][step]) for dump in dumps if step < len(dump.get(name, []))]
@@ -358,17 +361,18 @@ def generateVoltChart(tree, rawOut, modelDir, neatoLayout=True):
 	plt.sci(nodeIm)
 	plt.clim(110,130)
 	plt.colorbar()
-	plt.title(rawOut['aVoltDump.csv']['# timestamp'][0])
+	stamps = _mapTimestamps(rawOut)
+	plt.title(stamps[0])
 	plt.tight_layout()
 	def update(step):
 		nodeColors = np.array([nodeVolts[step].get(n.strip("'\""), 0) for n in fGraph.nodes()])
 		if fGraph.number_of_edges():
 			edgeIm.set_color(_lineColors(fGraph, rawOut, step))
-		plt.title(rawOut['aVoltDump.csv']['# timestamp'][step])
+		plt.title(stamps[step])
 		nodeIm.set_array(nodeColors)
 		return nodeColors,
 	mapTimestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-	anim = FuncAnimation(voltChart, update, frames=len(rawOut['aVoltDump.csv']['# timestamp']), interval=200, blit=False)
+	anim = FuncAnimation(voltChart, update, frames=len(stamps), interval=200, blit=False)
 	try:
 		import imageio_ffmpeg
 		matplotlib.rcParams['animation.ffmpeg_path'] = imageio_ffmpeg.get_ffmpeg_exe()

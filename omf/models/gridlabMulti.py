@@ -130,7 +130,7 @@ def work(modelDir, inputDict):
 			cleanOut['timeStamps'] = stamps
 			level = inputDict.get('simLengthUnits', 'hours')
 			# Tariffs use real watts at the recorder interval, including the hourly peaks of a Days run.
-			watts = vecSum(*(data['sum(power_in.real)'] for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
+			watts = vecSum(*(feeder.swingPower(data) for key, data in rawOut.items() if key.startswith('SwingKids_') and key.endswith('.csv')))
 			cleanOut['billing'] = {'watts': watts, 'stamps': stamps, 'hours': 1/60 if level == 'minutes' else 1}
 			# Climate
 			for key in rawOut:
@@ -164,7 +164,7 @@ def work(modelDir, inputDict):
 			for key, readings in rawOut.items():
 				if key.startswith('Inverter_') and key.endswith('.csv'):
 					component = 'DG'
-					realPower = vecSum(*(readings[f'power_{phase}.real'] for phase in 'ABC'))
+					realPower = feeder.inverterPower(readings)
 				elif key.startswith('Windmill_') and key.endswith('.csv'):
 					component = 'DG'
 					# Current points into the turbine, so generation is -Re(V * conj(I)).
@@ -360,7 +360,7 @@ def _tests():
 		bill = out['feeder_' + name]['billing']
 		raw = gridlabd.anaDataTree(pJoin(modelLoc, name), lambda key: key.startswith('SwingKids_'))
 		assert bill['stamps'] == out['timeStamps'] == next(iter(raw.values()))['# property.. timestamp']
-		assert bill['watts'] == vecSum(*(series['sum(power_in.real)'] for series in raw.values()))
+		assert bill['watts'] == vecSum(*(feeder.swingPower(series) for series in raw.values()))
 	## Cancel the model.
 	# time.sleep(2)
 	# cancel(modelLoc)

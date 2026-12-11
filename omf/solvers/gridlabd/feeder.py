@@ -306,29 +306,55 @@ def attachRecorders(tree, recorderType, keyToJoin, valueToJoin):
 				newLeaf = copy.copy(recorders[recorderType])
 				newLeaf['parent'] = parentObject
 				newLeaf['file'] = recorderType + '_' + parentObject + '.csv'
+				if recorderType == 'Inverter' and leaf.get('inverter_type') == 'FOUR_QUADRANT':
+					newLeaf['property'] = 'VA_Out.real,VA_Out.imag'
 				tree[biggestKey] = newLeaf
 				biggestKey += 1
 
 
 def groupSwingKids(tree):
-	''' Apply group properties to all links attached to swing nodes.'''
-	swings = {ob['name'] for ob in tree.values() if ob.get('bustype') == 'SWING'}
-	swingTypes = {}
+	"""Collect power at the substation end of each link connected to a swing bus."""
+	swings = {ob['name'].strip("'\"") for ob in tree.values() if ob.get('bustype') == 'SWING' and 'name' in ob}
+	groups = {}
 	for ob in tree.values():
-		if 'from' in ob and 'to' in ob and (ob['from'] in swings or ob['to'] in swings):
-			ob['groupid'] = 'swingKids'
-			swingTypes[ob['object']] = None
+		if 'from' not in ob or 'to' not in ob:
+			continue
+		atFrom = ob['from'].strip("'\"") in swings
+		atTo = ob['to'].strip("'\"") in swings
+		if not (atFrom or atTo):
+			continue
+		suffix = 'Both' if atFrom and atTo else ('' if atFrom else 'Reverse')
+		ob['groupid'] = 'swingKids' + suffix
+		kind = ob['object']
+		group = f"class={kind} AND groupid={ob['groupid']}"
+		terminals = [end for end, connected in [('in', atFrom), ('out', atTo)] if connected]
+		filename = f'SwingKids_{kind}{suffix}.csv'
+		groups[group, filename] = ','.join(f'sum(power_{end}.{part})' for end in terminals for part in ('real', 'imag'))
 
-	# A collector sums every link of its class. Extra collectors would write to the same CSV.
 	existing = {(ob.get('group'), ob.get('file')) for ob in tree.values() if ob.get('object') == 'collector'}
-	for kind in swingTypes:
-		group = f'class={kind} AND groupid=swingKids'
-		filename = f'SwingKids_{kind}.csv'
+	for (group, filename), properties in groups.items():
 		if (group, filename) not in existing:
 			tree[getMaxKey(tree) + 1] = {
 				'interval': '1', 'object': 'collector', 'limit': '0', 'group': group,
-				'file': filename, 'property': 'sum(power_in.real),sum(power_in.imag)'
+				'file': filename, 'property': properties
 			}
+
+
+def swingPower(readings):
+	"""Signed real watts supplied to the feeder. GridLAB-D directs power from 'from' to 'to'."""
+	if 'sum(power_out.real)' not in readings:
+		return readings['sum(power_in.real)']
+	outgoing = readings['sum(power_out.real)']
+	if 'sum(power_in.real)' in readings:
+		return [pin - pout for pin, pout in zip(readings['sum(power_in.real)'], outgoing)]
+	return [-pout for pout in outgoing]
+
+
+def inverterPower(readings):
+	"""Real watts delivered by four-quadrant or legacy phase-output inverters."""
+	if 'VA_Out.real' in readings:
+		return readings['VA_Out.real']
+	return [sum(phases) for phases in zip(*(readings[f'power_{p}.real'] for p in 'ABC'))]
 
 
 def removeNumberRefs(tree):

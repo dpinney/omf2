@@ -98,7 +98,7 @@ For each `.omd` file in the model folder, the model:
    - the climate object
    - triplex-meter voltage statistics (min, mean, max and standard deviation of `voltage_12` magnitude)
    - total `power_losses` on overhead, underground and triplex lines and on transformers
-3. Tags every link connected to the SWING bus and adds a collector that sums their `power_in`.
+3. Tags every link connected to the SWING bus and sums signed real power at each substation terminal (`power_in` at the from end and `−power_out` at the to end).
 4. Sets the clock to the start date and length and sets every recorder interval to the step (60 s for minutes, 3600 s for hours).
 5. Runs GridLAB-D.
 

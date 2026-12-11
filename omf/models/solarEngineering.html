@@ -473,6 +473,7 @@
 				{% endif %}
 			</video>
 		</div>
+		{% if allOutputDataDict.get('climate') %}
 		<p class="reportTitle " style="page-break-before:always">Solar Data <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="irradianceReport" class="tightContent ">
 			<div id="irradianceChartDiv"></div>
@@ -515,6 +516,7 @@
 					"legend":{"verticalAlign":"top","align":"top","borderWidth":0,"x":50,"y":-10,"layout":"horizontal"}})
 			</script>
 		</div>
+		{% endif %}
 		<p class="reportTitle ">Study Details <a target="_self" class="toggle">Hide / Show</a></p>
 		<div id="studyDetails" class="tightContent  detailsContainer" style="position: relative;">
 			<div id="mapHere" style="width:495px; height:340px; display:inline-block"></div>
