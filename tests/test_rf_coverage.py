@@ -28,15 +28,18 @@ class RFCoverageTests(unittest.TestCase):
     def test_fresh_bounds_and_only_scaled_modes_return_a_legend(self):
         self.folder = self.folder / 'tower.1'
         self.folder.mkdir()
+        stale = self.folder / 'previous.sdf'
+        stale.write_bytes(b'old terrain')
 
         def solver(args, cwd):
+            self.assertFalse(list(Path(cwd).glob('*.sdf')))
             # SPLAT looks up the LRP by truncating at the first period.
             site = args[args.index('-t') + 1]
             parameters = Path(cwd) / (site.split('.')[0] + '.lrp')
             self.assertEqual(parameters.read_text().splitlines()[3], '900')
             for file in ['coverageMap.ppm', 'coverageMap-ck.ppm']:
-                Image.new('RGB', (1, 1)).save(self.folder / file)
-            (self.folder / 'coverageMap.kml').write_text(
+                Image.new('RGB', (1, 1)).save(Path(cwd) / file)
+            (Path(cwd) / 'coverageMap.kml').write_text(
                 '<kml xmlns="http://www.opengis.net/kml/2.2"><GroundOverlay><LatLonBox>'
                 '<north>37</north><south>36</south><east>-103</east><west>-104</west>'
                 '</LatLonBox></GroundOverlay><north>99</north></kml>')
@@ -51,6 +54,7 @@ class RFCoverageTests(unittest.TestCase):
             self.assertEqual(sight['north'], 37)
             self.assertFalse((self.folder / 'rfScale.png').exists())
             self.assertFalse(Path(run.call_args.args[0][-1]).exists())
+            self.assertEqual(stale.read_bytes(), b'old terrain')
 
     def test_no_elevation_never_silently_uses_sea_level(self):
         with patch.object(rfCoverage.requests, 'get') as download:

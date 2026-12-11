@@ -156,12 +156,24 @@ def work(modelDir, inputDict):
 		if inputDict['elevation'] == 'digitalElevationModel':
 			loaded, missing = _terrain(lat, lon, directory)
 			outData.update(terrainTiles=loaded, missingTiles=missing)
-		status = splat_solver.run(args + ['-d', directory], cwd=str(modelDir))
+		# SPLAT reads terrain in its working directory before searching -d.
+		# A leftover tile in the model folder can override even Sea Level.
+		scratch = Path(directory)
+		for ext in ('.qth', '.lrp', '.lcf', '.scf', '.dcf', '.az', '.el'):
+			path = site.with_suffix(ext)
+			if path.is_file():
+				shutil.copyfile(path, scratch / path.name)
+		status = splat_solver.run(args + ['-d', directory], cwd=directory)
 		if status != 0:
 			raise RuntimeError(f'SPLAT failed with exit code {status}.')
-	for output in ([image, kml, scale] if scaled else [image, kml]):
-		if not output.is_file() or output.stat().st_size == 0:
-			raise RuntimeError(f'SPLAT did not produce {output.name}.')
+		for output in ([image, kml, scale] if scaled else [image, kml]):
+			fresh = scratch / output.name
+			if not fresh.is_file() or fresh.stat().st_size == 0:
+				raise RuntimeError(f'SPLAT did not produce {output.name}.')
+			shutil.move(fresh, output)
+		for filename in ('Source_Name-site_report.txt', 'siteLocation.lcf', 'siteLocation.scf', 'siteLocation.dcf'):
+			if (scratch / filename).is_file() and (filename.endswith('.txt') or not (modelDir / filename).exists()):
+				shutil.move(scratch / filename, modelDir / filename)
 
 	outData.update(_bounds(kml))
 	with Image.open(image) as source:
