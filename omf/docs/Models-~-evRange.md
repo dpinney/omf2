@@ -43,7 +43,7 @@ The raw output files hold the same data: the station list (`fuel_stations`), the
 - Coverage is a straight-line circle around each station, not driving distance or vehicle range along roads.
 - All public electric stations are treated alike. Charger level (Level 2 or DC fast), connector type, network, number of ports and access hours are not considered, and none of these fields are kept.
 - One radius applies to all stations. Lines between the 64 vertices approximate the circle. Ranges reaching a geographic pole are unsupported.
-- The stored station list dates from 2025-04-14 unless refreshed. A successful refresh updates the shared file for every user of that installation. Station requests have a 30-second timeout. An empty or invalid response leaves the existing cache intact.
+- The stored station list dates from 2025-04-14 unless refreshed. A successful refresh updates the shared file for every user of that installation. Station requests have a 30-second timeout. An empty or invalid response, including a result count that differs from the reported total, leaves the existing cache intact.
 - If no usable stations are available, the model reports a data error. Select **Refresh Cached Results** to retry the download.
 - The map page loads Leaflet, Leaflet.markercluster and esri-leaflet from unpkg.com and uses Esri basemap tiles, so viewing the results needs internet access.
 - Each run buffers and merges about 78,000 points, which can take a noticeable time, and drawing that many markers can make the browser slow.

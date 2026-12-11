@@ -58,19 +58,21 @@ def call_api():
 	api_key = get_randomized_api_key()
 	url = 'https://developer.nlr.gov/api/alt-fuel-stations/v1.json'
 	params = {
-		# 'limit': 50,
-        'api_key': api_key,
+		'limit': 'all',
+		'api_key': api_key,
 		'access':'public',
 		'fuel_type':'ELEC',
 		'ev_network': 'all',
 		'ev_charging_level': 'all',
 		'ev_connector_type': 'all'
-    }
+	}
 	response = requests.get(url, params=params, timeout=30)
 	if response.ok:
 		data = response.json()
 		fuel_stations = data.get('fuel_stations', [])
-		# return fuel_stations
+		# A successful HTTP response can still contain only a page of results.
+		if 'total_results' in data and int(data['total_results']) != len(fuel_stations):
+			raise NRELAltFuelStationsAPIError('The station list is incomplete.')
 		return filter_fuel_stations(fuel_stations)
 	else:
 		raise NRELAltFuelStationsAPIError(f'Station request failed with HTTP {response.status_code}.')
