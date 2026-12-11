@@ -119,8 +119,6 @@
 
 				if (i==0) {
 					content += '<div class="building' + indexString + ' firstTab tabContent ">';
-				} else if (i == numCols-1) {
-					content += '<div class="building' + indexString + ' tabContent ">';
 				} else {
 					content += '<div class="building' + indexString + ' tabContent ">';
 				}
@@ -313,7 +311,7 @@
 							'</tr>'+
 							//skipping CHP, steam turbine
 							'<tr>'+
-								'<th>Total optimal electricity produced (kWh/year)</th>'+
+								'<th>Average annual optimal electricity produced (kWh/year)</th>'+
 								'<td id="totalElectricityProduced' + indexString + '"></td>'+ 
 							'</tr>'+
 							//skipping boiler, CHP, steam turbine
@@ -327,27 +325,27 @@
 							'</tr>'+
 							//skipping fuels bill (summation of boiler & chp bills)
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total site carbon dioxide emissions BAU (ton CO2)</th>'+
+								'<th>Year one total site carbon dioxide emissions BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from electric utility purchases BAU (metric tonnes CO2)</th>'+
 								'<td id="utilityYearOneEmissionsTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTons' + indexString + '"></td>'+
 							'</tr>'+
 							'<tr>'+
-								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (ton CO2)</th>'+
+								'<th>Year one total carbon dioxide emissions from on-site fuel burn BAU (metric tonnes CO2)</th>'+
 								'<td id="yearOneEmissionsFromFuelburnTonsBAU' + indexString + '"></td>'+
 							'</tr>'+
 						'</table>'+
@@ -551,7 +549,7 @@
 			color: white;
 		}
 
-		.tabcontent {
+		.tabContent {
 			display: none;
 		}
 	</style>
