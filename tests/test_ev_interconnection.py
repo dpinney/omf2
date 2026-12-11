@@ -59,3 +59,29 @@ class EVInterconnectionTests(unittest.TestCase):
         with patch.object(ev.os, 'listdir', return_value=files):
             with self.assertRaisesRegex(ValueError, 'input feeder'):
                 ev.work('.', {'feederName1': 'missing'})
+
+    def test_site_peak_replaces_zip_and_mixed_connection_demand(self):
+        site = dict(object='load', phases='ABN', constant_power_A_real=300, constant_power_A='400+50j',
+                    base_power_B=5000, constant_impedance_B='25+10j', constant_power_AB='1000+120j')
+        ev._setPeakLoad(site, 6000)
+        self.assertNotIn('base_power_B', site)
+        self.assertNotIn('constant_impedance_B', site)
+        self.assertEqual([site['constant_power_A_real'], site['constant_power_B_real']], [3000, 3000])
+        self.assertEqual(site['constant_power_AB_real'], 0)
+        self.assertEqual(site['constant_power_AB'], '1000+120j')
+        self.assertGreater(list(site).index('constant_power_A_real'), list(site).index('constant_power_A'))
+
+    def test_site_peak_on_each_split_phase_class(self):
+        for kind, power in (('triplex_node', 'power_'), ('triplex_load', 'constant_power_')):
+            with self.subTest(kind=kind):
+                site = {'object': kind, 'phases': 'AS', power + '1': '500+100j', 'base_power_12': 5000}
+                ev._setPeakLoad(site, 6000)
+                self.assertEqual(site[power + '12_real'], 6000)
+                self.assertEqual(site[power + '1_real'], 0)
+                self.assertNotIn('base_power_12', site)
+
+    def test_pqload_weather_equations_cannot_overwrite_site_peak(self):
+        site = dict(object='pqload', phases='BCN', Pp=120, Pp_T=10, Pq=50, Im=2)
+        ev._setPeakLoad(site, 6000)
+        self.assertEqual(site, dict(object='pqload', phases='BCN', Pq=50,
+                                    constant_power_BN_real=3000, constant_power_CN_real=3000))

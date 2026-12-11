@@ -38,17 +38,36 @@ def _setPeakLoad(load, watts):
 	"""Place the full site peak on the connected phases of the selected load."""
 	kind = load.get('object')
 	if kind in ('triplex_node', 'triplex_load'):
-		load['power_12_real'] = watts
+		power = 'power_' if kind == 'triplex_node' else 'constant_power_'
+		terminals = ('1', '2', '12')
+		active = ['12']
 	elif kind in ('load', 'pqload'):
-		# Preserve the three-phase default when an older feeder omits phases.
+		power = 'constant_power_'
+		terminals = ('A', 'B', 'C', 'AN', 'BN', 'CN', 'AB', 'BC', 'CA')
 		phases = str(load.get('phases', 'ABC')).upper()
 		active = [phase for phase in 'ABC' if phase in phases]
 		if not active:
 			raise ValueError('The selected load must have at least one A, B or C phase.')
-		for phase in active:
-			load[f'constant_power_{phase}_real'] = watts / len(active)
+		if kind == 'pqload':
+			# pqload recomputes the generic phase powers from weather at each step.
+			wiring = dict(zip('ABC', ('AB', 'BC', 'CA') if 'D' in phases else ('AN', 'BN', 'CN')))
+			active = [wiring[p] for p in active]
 	else:
 		raise ValueError('Select a load, pqload, triplex_node or triplex_load for EV charging.')
+
+	# The uploaded trace includes the site's building load. Its previous ZIP and weather-driven
+	# active demand would either add to the new peak or overwrite it during GridLAB-D's solve.
+	for prop in list(load):
+		if prop.startswith(('base_power_', 'constant_current_', 'constant_impedance_', 'current_', 'impedance_', 'shunt_')):
+			del load[prop]
+		elif kind == 'pqload' and prop.split('_')[0] in ('Pp', 'Im', 'Zp', 'Zq'):
+			del load[prop]
+	for term in terminals:
+		key = power + term
+		if term in active or key in load or key + '_real' in load:
+			# Assign the active component after any existing complex value to retain its reactive demand.
+			load.pop(key + '_real', None)
+			load[key + '_real'] = watts / len(active) if term in active else 0
 
 
 def _runReopt(modelDir, scenario):
