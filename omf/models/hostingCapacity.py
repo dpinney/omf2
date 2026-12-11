@@ -193,6 +193,17 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 	nx_data = opendss.dss_to_nx_fulldata( os.path.join( modelDir, 'downlineLoad.dss') )
 	graph = nx_data[0]
 	buses = [name for name, data in graph.nodes(data=True) if data.get('object') == 'bus']
+	# DSS terminal order specifies electrical connections, which can run either
+	# way on a radial feeder. Find the unique downstream direction from its source.
+	connections = graph.subgraph(buses).to_undirected()
+	for component in nx.connected_components(connections):
+		sources = component & graph.graph['source_buses']
+		branches = connections.subgraph(component)
+		if len(sources) == 1 and nx.is_tree(branches):
+			for parent, child in nx.bfs_edges(branches, next(iter(sources))):
+				if graph.has_edge(child, parent):
+					graph.remove_edge(child, parent)
+					graph.add_edge(parent, child)
 	buses_output = {}
 	objectTypesFromGraph = nx.get_node_attributes(graph, 'object')
 

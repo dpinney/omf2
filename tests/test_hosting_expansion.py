@@ -28,6 +28,16 @@ class HostingExpansionTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 model._hourlyLoad(StringIO("hour,a\n" + rows), 2024)
 
+    def test_storage_rating_uses_final_device_settings(self):
+        tree = model.opendss.dssConvert.dssToTree("""new object=storage.a bus1=x kwrated=12
+edit object=storage.a kwrated=18
+disable storage.a
+enable storage.a
+new object=storage.b bus1=y kwrated=50
+disable storage.b
+""", is_path=False)
+        self.assertEqual(model._storageRating(tree), 18)
+
     def test_storage_excludes_pv_and_dispatch(self):
         tree = [
             {"object": "pvsystem.a", "kw": "500"},

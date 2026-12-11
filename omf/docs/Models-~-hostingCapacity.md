@@ -193,6 +193,8 @@ The maximum hosting capacity is determined by the minimum between the voltage an
 ![MoCHAByBus](images/hostingCapacity_modelFreeByBus.png) <br />
 
 Data table of value outputs from the MoHCA algorithm based on AMI data. Columns: `busname`, `min_allowed_kW`, `voltage_cap_kW` and, when thermal results were calculated, `thermal_cap_kW` (all in kW). In a voltage-only run, `min_allowed_kW` equals `voltage_cap_kW`. For a combined run, the report matches the current voltage and thermal results by the exact bus name, including leading zeros. A missing, nonnumeric, negative or nonfinite limit makes the combined limit unknown. The table displays **Unknown**, the CSV leaves the value blank, and the map leaves that value uncolored. Duplicate bus names in either result file stop the run. Sandia marks a meter with `E03` in the raw voltage results when it has too few qualifying changes to fit the voltage response or no usable readings between 09:00 and 15:00. Its limit appears as **Unknown** and other meters still run.
+The thermal estimator uses coincident real-power imports from neighboring transformers, including intervals with capacitive kvar. A transformer with no usable import intervals or insufficient independent variation to estimate both resistance and reactance has an unknown rating.
+
 ![MoCHADataTable](images/hostingCapacity_AMIDataTable.png) <br />
 
 ### Model-Based Outputs
@@ -216,9 +218,9 @@ Data table of value outputs from the Model Based or Traditional Hosting Capacity
 
 ### Downline Load Outputs
 
-The downline load method converts the circuit to a directed graph. For each bus, it adds up the kW of every load downstream of that bus, then subtracts the kW of downstream generators, the rated kW of downstream storage, and an amount for each downstream PV system (see Limitations). The result is a rough estimate of how much generation the bus could serve locally. The buses `eq_source_bus` and `bus_xfmr` are left out.
+For a radial component with one voltage source, the downline load method follows the branches away from that source regardless of DSS terminal order. Components with multiple sources, meshes, or no source use the terminal order in the feeder. For each bus, it adds up the kW of every load downstream of that bus, then subtracts the kW of downstream generators, the rated kW of downstream storage, and an amount for each downstream PV system (see Limitations). The result is a rough estimate of how much generation the bus could serve locally. The buses `eq_source_bus` and `bus_xfmr` are left out.
 
-The page shows the runtime and a table with columns `bus` and `kw` (net downstream load in kW). The note above the table reads "Load = generation - storage - pvsystem"; the value actually calculated is load minus generation, storage and PV.
+The page shows the runtime and a table with columns `bus` and `kw` (net downstream load in kW).
 
 ![DownlineLoad](images/hostingCapacity_downlineLoadResults.png)
 
@@ -236,7 +238,7 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
 * The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
-* In the downline method, each PV system is subtracted as its kV rating times its power factor rather than its kW output.
+* The downline method estimates PV generation as rated maximum-power kW times irradiance, capped by inverter kVA times absolute power factor when a kVA rating is specified.
 * The model writes `color.omd` into the model folder. Because the model uses the first `.omd` file it finds there as the circuit, a later run can pick up `color.omd` instead of the original circuit. `color.omd` is also kept between runs: when the AMI-based method is Off, the model-based and downline results are added to the existing `color.omd`, so the map can still list, and color on load by, AMI-based or other results from an earlier run, and a repeated model-based-only or downline-only run does not color the map on load.
 * If the meter data file has the wrong format, the error message links to an old wiki page; the format is described on this page under Input 3.
 

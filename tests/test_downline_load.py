@@ -24,6 +24,38 @@ new object=load.y bus1=002.1 kw=3
 """)
         self.assertEqual(result, {'source': 8, 'primary': 8, '001': 5, '002': 3})
 
+    def test_reversed_lines_are_oriented_from_the_active_source(self):
+        result = downline("""new object=circuit.case
+edit object=vsource.source bus1=source.1.2.3
+new object=line.a bus1=mid bus2=source
+new object=line.b bus1=end bus2=mid
+new object=line.c bus1=source bus2=sibling
+new object=load.x bus1=mid kw=2
+new object=load.y bus1=end kw=5
+new object=load.z bus1=sibling kw=3
+""")
+        self.assertEqual(result['source'], 10)
+        self.assertEqual(result['mid'], 7)
+        self.assertEqual(result['end'], 5)
+        self.assertEqual(result['sibling'], 3)
+
+    def test_edited_winding_supplies_the_new_secondary(self):
+        import opendssdirect as dss
+        text = """new circuit.case bus1=primary basekv=12.47
+new transformer.t windings=2 buses=[primary,old] kvs=[12.47,.48] kvas=[100,100]
+edit transformer.t wdg=2 bus=new
+new load.y bus1=new kw=7 kv=.48
+set voltagebases=[12.47,.48]
+"""
+        result = downline(text)
+        self.assertEqual(result['primary'], 7)
+        self.assertEqual(result['new'], 7)
+        circuit = dss.NewContext()
+        circuit.Text.Commands(text.splitlines() + ['calcvoltagebases', 'solve'])
+        self.assertTrue(circuit.Solution.Converged())
+        circuit.Circuit.SetActiveBus('new')
+        self.assertAlmostEqual(circuit.Bus.kVBase(), .48 / 3**.5)
+
     def test_bus_load_and_generator_can_have_the_same_name(self):
         result = downline("""new object=line.l bus1=source bus2=b
 new object=load.b bus1=b kw=5

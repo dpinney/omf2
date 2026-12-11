@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import networkx as nx
 from networkx.algorithms.traversal.depth_first_search import dfs_tree
 import math
+import re
 import os
 import warnings
 import subprocess
@@ -440,19 +441,30 @@ def get_bus_phasing_map(path_to_dss):
 			if getattr(row, f'pu{i}') > 0 and getattr(row, f'Node{i}') in (1, 2, 3)]
 		for row in volt_df.itertuples()}
 
+def _windingBuses(value):
+	"""Read DSS bus arrays with commas, whitespace, or quoted bus names."""
+	return [name.strip('"\'') for name in re.findall(r"""("[^"]*"|'[^']*'|[^,\s]+)""", value.strip('[]() '))]
+
+
 def _activeDevices(tree):
 	"""Apply edits and whole-terminal switching before building a bus-level graph."""
 	devices = {}
 	openTerminals = {}
+	activeWindings = {}
 	for row in tree:
-		name = row.get('object')
+		name = row.get('object', '').lower()
 		if not name:
 			continue
-		command = row.get('!CMD', 'new')
+		command = row.get('!CMD', 'new').lower()
 		if command == 'new':
-			devices[name] = row.copy()
+			devices[name] = dict(row, object=name)
+			if name.startswith('circuit.'):
+				# OpenDSS creates this source implicitly. Saved feeders commonly edit it later.
+				devices['vsource.source'] = dict(row, object='vsource.source', bus1=row.get('bus1', 'sourcebus'))
+		elif command in ('enable', 'disable') and name in devices:
+			devices[name]['enabled'] = 'yes' if command == 'enable' else 'no'
 		elif command == 'edit' and name in devices:
-			devices[name].update({k: v for k, v in row.items() if k != '!CMD'})
+			devices[name].update({k: v for k, v in row.items() if k not in ('!CMD', 'object')})
 		elif command in ('open', 'close') and str(row.get('cond', 0)) == '0':
 			terminal = str(row.get('term', row.get('terminal', 1)))
 			opened = openTerminals.setdefault(name, set())
@@ -460,6 +472,29 @@ def _activeDevices(tree):
 				opened.add(terminal)
 			else:
 				opened.discard(terminal)
+		if name.startswith('transformer.') and command in ('edit', 'new') and name in devices:
+			device = devices[name]
+			# DSS applies scalar bus assignments to the selected winding. Array
+			# assignments leave the last winding active, even for subsequent edits.
+			winding = activeWindings.get(name, 1)
+			for key, value in row.items():
+				if key == 'wdg':
+					winding = int(value)
+				elif key == 'windings':
+					winding = 1
+				elif key in ('buses', 'conns', 'kvs', 'kvas', 'taps', '%rs'):
+					winding = int(device.get('windings', 2))
+					if key == 'buses':
+						device['buses'] = value
+				elif key == 'bus':
+					if 'buses' in device:
+						buses = _windingBuses(device['buses'])
+					else:
+						base = name.split('.', 1)[1]
+						buses = [f'{base}_{i+1}' for i in range(int(device.get('windings', 2)))]
+					buses[winding-1] = value
+					device['buses'] = '[' + ','.join(dssConvert._dss_name(bus) for bus in buses) + ']'
+			activeWindings[name] = winding
 	return [device for name, device in devices.items() if not openTerminals.get(name)
 		and str(device.get('enabled', 'yes')).lower() not in ('no', 'false', 'n', 'f', '0')]
 
@@ -478,7 +513,7 @@ def _busNames(tree):
 	for item in tree:
 		for key in ('bus', 'bus1', 'bus2', 'buses'):
 			if key in item:
-				for terminal in item[key].strip('[]').split(','):
+				for terminal in (_windingBuses(item[key]) if key == 'buses' else [item[key]]):
 					bus = terminal.strip().partition('.')[0]
 					if bus:
 						buses[bus] = None
@@ -605,6 +640,8 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 
 	# Add edges from lines
 	tree = _activeDevices(tree)
+	G.graph['source_buses'] = {row['bus1'].split('.')[0] for row in tree
+		if row['object'].startswith('vsource.') and 'bus1' in row}
 	lines = [x for x in tree if x.get('object', 'N/A').startswith('line.')]
 	lines_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in lines if 'bus1' in x]]
 	lines_bus2 = [x.split('.')[0] for x in [x['bus2'] for x in lines if 'bus2' in x]]
@@ -622,8 +659,8 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 	transformers = [x for x in tree if x.get('object', 'N/A').startswith('transformer.')]
 	transformer_name = [x.split('.')[1] for x in [x['object'] for x in transformers if 'object' in x]]
 	transformer_buses_string = [x['buses'] for x in transformers if 'buses' in x] #['x.y,x.y,x.y']
-	transformer_bus_names_full_conn = [ x.strip('[]').split(',') for x in transformer_buses_string] #['x.y', 'x.y', 'x.y']
-	transformer_buses_names_only = [[prefix.split('.')[0].strip() for prefix in sublist.strip('[]').split(',')] for sublist in transformer_buses_string] #['x', 'x', 'x']
+	transformer_bus_names_full_conn = [_windingBuses(value) for value in transformer_buses_string]
+	transformer_buses_names_only = [[bus.split('.')[0] for bus in buses] for buses in transformer_bus_names_full_conn]
 	transformer_edges = []
 	for buses_full_conn, buses_name_only, transformer_name in zip(transformer_bus_names_full_conn, transformer_buses_names_only, transformer_name ):
 		# new object=transformer.t_3160 windings=3 buses=[bus3160.3.0,t_bus3160_l.1.0,t_bus3160_l.0.2] phases=1 xhl=2.76 xht=2.76 xlt=1.84 conns=[wye,wye,wye] kvs=[7.9677,0.12,0.12] kvas=[25,25,25] taps=[1,1,1] %rs=[0.7,1.4,1.4]
