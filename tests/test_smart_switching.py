@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,14 +18,14 @@ class SmartSwitchingTests(unittest.TestCase):
 
     def test_sustained_and_momentary(self):
         self.assertEqual(model.manualOutageStatsOutage(10, self.outages, '60.5'), (1, 0.5, 0.3))
-        self.assertEqual(model.manualOutageStatsSmart(10, self.outages, '60', '01'), (0, 0, 0.3))
+        self.assertEqual(model.manualOutageStatsSmart(10, self.outages, '60', '01'), (1, 0.5, 0.3))
         self.assertEqual(model.manualOutageStatsOutage(10, self.outages.iloc[1:], 60), (0, 0, 0.3))
         self.assertEqual(model.manualOutageStatsOutage(10, self.outages.iloc[:0], 60), (0, 0, 0))
         self.assertNotIn('seconds', self.outages)
 
     def test_costs_use_customer_load_and_each_runs_events(self):
         before = model._events(self.outages)
-        after = model._events(self.outages, '01')
+        after = model._events(self.outages.iloc[1:])
         priced = model._outageCosts(before, 10, 0.25, 1.5, 0.01, 12.25)
         for actual, expected in zip(priced, (3.75, 72.60, 24.50, 100.85)):
             self.assertAlmostEqual(actual, expected)
@@ -34,11 +35,33 @@ class SmartSwitchingTests(unittest.TestCase):
         self.assertEqual(unpriced[1:3], priced[1:3])
         self.assertIsNone(unpriced[3])
 
-    def test_first_fault_on_replaced_line(self):
-        tree = {}
-        self.assertEqual(model._addManualEvents(tree, 10, 2, self.outages, '01', 'TLG'), 3)
-        self.assertEqual(tree['102']['name'], 'ManualEventGen_1')
-        self.assertTrue(tree['102']['manual_outages'].startswith('"02, '))
+    def test_protected_conductor_retains_impedance_and_faults(self):
+        tree = {
+            1: {'object': 'node', 'name': 'source', 'nominal_voltage': '7200'},
+            2: {'object': 'overhead_line', 'name': '01', 'from': 'source', 'to': 'load',
+                'phases': 'ABCN', 'length': '200 ft', 'configuration': 'line_config'},
+        }
+        model._installRecloser(tree, '01')
+        conductor, bus, recloser = tree[2], tree[3], tree[4]
+        self.assertEqual((recloser['from'], recloser['to']), ('source', bus['name']))
+        self.assertEqual((conductor['from'], conductor['to']), (bus['name'], 'load'))
+        self.assertEqual((conductor['name'], conductor['length'], conductor['configuration']),
+                         ('01', '200 ft', 'line_config'))
+        self.assertEqual(bus['nominal_voltage'], '7200')
+        self.assertEqual(model._addManualEvents(tree, 10, 2, self.outages, 'TLG'), 4)
+        self.assertTrue(tree['102']['manual_outages'].startswith('"01, '))
+        self.assertEqual(tree['103']['name'], 'ManualEventGen_2')
+
+    def test_named_history_works_without_map_coordinates(self):
+        with TemporaryDirectory() as directory:
+            feeder = Path(directory) / 'feeder.omd'
+            history = Path(directory) / 'outages.csv'
+            tree = {str(i): {'object': 'underground_line', 'name': name}
+                    for i, name in enumerate(['01', '02'])}
+            feeder.write_text(json.dumps({'tree': tree}))
+            self.outages.to_csv(history, index=False)
+            events = model.manualOutageObject(feeder, history, directory)
+            self.assertEqual(list(events['Object Name']), ['01', '02'])
 
     def test_final_day_of_leap_year_counts_once_across_annual_report_blocks(self):
         with TemporaryDirectory() as directory:

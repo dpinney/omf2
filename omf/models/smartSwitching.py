@@ -62,7 +62,7 @@ def _annualEvents(report):
 	return customers, frame.loc[(starts >= studyStart) & (starts < studyStart + pd.DateOffset(years=1))]
 
 
-def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser):
+def pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser=None):
 	'helper function which pulls out reliability metric data (SAIDI/SAIFI).'
 	attachments = []
 	# Run Gridlab.
@@ -92,25 +92,23 @@ def _nonnegative(value, name):
 	return value
 
 
-def _events(mc, exclude_line=None):
+def _events(mc):
 	"""Keep the same faults for reliability, cost and timeline comparisons."""
 	if mc.empty:
 		return pd.DataFrame(columns=['Start', 'Finish', 'Number customers affected', 'seconds'])
-	if exclude_line is not None:
-		mc = mc.loc[mc['Object Name'].astype(str) != str(exclude_line)]
 	seconds = (pd.to_datetime(mc['Finish']) - pd.to_datetime(mc['Start'])).dt.total_seconds()
 	if seconds.isna().any() or (seconds < 0).any():
 		raise ValueError('Each outage needs a valid start and a finish at or after its start.')
 	return mc.assign(seconds=seconds)
 
 
-def _outageStats(numberOfCustomers, mc, threshold, exclude_line=None):
+def _outageStats(numberOfCustomers, mc, threshold):
 	"""Return SAIDI in hours, SAIFI and MAIFI. Equality counts as momentary."""
 	customers = float(numberOfCustomers)
 	if not math.isfinite(customers) or customers <= 0:
 		raise ValueError('GridLAB-D must report a positive customer count.')
 	threshold = _nonnegative(threshold, 'Sustained outage threshold')
-	events = _events(mc, exclude_line)
+	events = _events(mc)
 	if events.empty:
 		return 0.0, 0.0, 0.0
 	affected = pd.to_numeric(events['Number customers affected'])
@@ -122,7 +120,7 @@ def _outageStats(numberOfCustomers, mc, threshold, exclude_line=None):
 
 
 def manualOutageStatsSmart(numberOfCustomers, mc_orig, sustainedOutageThreshold, lineNameForRecloser):
-	return _outageStats(numberOfCustomers, mc_orig, sustainedOutageThreshold, lineNameForRecloser)
+	return _outageStats(numberOfCustomers, mc_orig, sustainedOutageThreshold)
 
 
 def setupSystemSmart(seed, pathToGlm, workDir):
@@ -311,19 +309,15 @@ def protectionSmart(tree, index, biggestKey, CLOCK_START, CLOCK_END):
 	return tree
 
 def pullOutValuesOutage(tree, workDir, sustainedOutageThreshold):
-	# In CSV mode setupSystemOutage has already excluded the replaced line.
-	return pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, None)
+	return pullOutValuesSmart(tree, workDir, sustainedOutageThreshold)
 
 
 def manualOutageStatsOutage(numberOfCustomers, mc_orig, sustainedOutageThreshold):
 	return _outageStats(numberOfCustomers, mc_orig, sustainedOutageThreshold)
 
 
-def manualOutageObject(pathToOmd, pathToCsv, workDir):
-	'helper function which takes in a feeder system and set of manual outages, and returns a set of GridLab-D manual outage objects'
-
-	with open(pathToOmd) as inFile:
-		tree = json.load(inFile)['tree']
+def _locateOutages(pathToOmd, linesByName, locations, workDir):
+	"""Match historical coordinates to line segments in the feeder's map."""
 	outageMap = geo.omdGeoJson(pathToOmd, conversion=False)
 	points = {feature['properties']['name']: tuple(feature['geometry']['coordinates'])
 		for feature in outageMap['features'] if feature['geometry']['type'] == 'Point'}
@@ -331,9 +325,7 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 	with open(pJoin(workDir, 'lines.csv'), 'w', newline='') as lines:
 		writer = csv.writer(lines)
 		writer.writerow(['line_name', 'coords1', 'coords2'])
-		for line in tree.values():
-			if line.get('object') not in ('underground_line', 'overhead_line', 'triplex_line'):
-				continue
+		for line in linesByName.values():
 			start, end = points[line['from']], points[line['to']]
 			segments.append((line['name'], start, end, math.dist(start, end)))
 			writer.writerow([line['name'], ' '.join(map(str, start)), ' '.join(map(str, end))])
@@ -348,15 +340,31 @@ def manualOutageObject(pathToOmd, pathToCsv, workDir):
 				return name
 		raise ValueError(f'Outage location {location!r} does not match a feeder line.')
 
-	outages = pd.read_csv(pathToCsv)
+	return locations.map(lineAt)
+
+
+def manualOutageObject(pathToOmd, pathToCsv, workDir):
+	"""Match outages to their feeder lines, using coordinates for unnamed events."""
+	with open(pathToOmd) as inFile:
+		tree = json.load(inFile)['tree']
+	linesByName = {obj['name']: obj for obj in tree.values()
+		if obj.get('object') in ('underground_line', 'overhead_line', 'triplex_line') and 'name' in obj}
+	outages = pd.read_csv(pathToCsv, dtype=str, keep_default_na=False)
 	events = outages[['Start', 'Finish']].copy()
-	events['Object Name'] = outages['Location'].map(lineAt)
+	events['Object Name'] = outages['Object Name'].str.strip() if 'Object Name' in outages else ''
+	unmatched = ~events['Object Name'].isin(linesByName)
+	if unmatched.any():
+		if 'Location' not in outages:
+			raise ValueError('Each outage needs a feeder line in Object Name or coordinates in Location.')
+		events.loc[unmatched, 'Object Name'] = _locateOutages(
+			pathToOmd, linesByName, outages.loc[unmatched, 'Location'], workDir)
 	events.to_csv(pJoin(workDir, 'gridlabd.csv'), index=False)
 	return events
 
-def _addManualEvents(tree, biggestKey, index, mc, exclude_line, faultType):
+
+def _addManualEvents(tree, biggestKey, index, mc, faultType):
 	"""Number the included events consecutively so the first matches fault_check."""
-	included = mc.loc[mc['Object Name'].astype(str) != str(exclude_line), ['Object Name', 'Start', 'Finish']]
+	included = mc[['Object Name', 'Start', 'Finish']]
 	for number, (line, start, finish) in enumerate(included.itertuples(index=False, name=None), 1):
 		tree[str(biggestKey * 10 + index)] = {
 			'object': 'eventgen', 'name': f'ManualEventGen_{number}', 'parent': 'RelMetrics',
@@ -396,9 +404,9 @@ def setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTim
 	CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
 	index = 1
 	if faultType is not None:
-		index = _addManualEvents(tree, biggestKey, index, mc, lineNameForRecloser, faultType)
+		index = _addManualEvents(tree, biggestKey, index, mc, faultType)
 		if index == 1:
-			raise ValueError('The outage file needs at least one event outside the replaced line.')
+			raise ValueError('The outage file needs at least one event.')
 
 		# Add fault_check object
 		tree[str(biggestKey*10 + index + 1)] = {'object':'fault_check','name':'test_fault','check_mode':'ONCHANGE', 'eventgen_object':'ManualEventGen_1', 'output_filename':'Fault_check_out.txt', 'strictly_radial': 'true'}
@@ -573,6 +581,23 @@ def protectionOutage(tree):
 								}
 	return tree
 
+def _installRecloser(tree, lineName):
+	"""Place the device at the from terminal and retain the faultable conductor."""
+	objects = {obj['name']: obj for obj in tree.values() if 'name' in obj}
+	line = objects[lineName]
+	source = objects[line['from']]
+	key = feeder.getMaxKey(tree) + 1
+	junction = lineName + '_recloser_bus'
+	bus = {'object': 'triplex_node' if 'S' in line['phases'] else 'node',
+		'name': junction, 'phases': line['phases']}
+	if 'nominal_voltage' in source:
+		bus['nominal_voltage'] = source['nominal_voltage']
+	tree[key] = bus
+	tree[key + 1] = {'object': 'recloser', 'name': lineName + '_addedRecloser', 'phases': line['phases'],
+		'from': line['from'], 'to': junction, 'retry_time': '1 s', 'max_number_of_tries': '3'}
+	line['from'] = junction
+
+
 def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFaultType, lineNameForRecloser, failureDistribution, failure_1, failure_2, restorationDistribution, rest_1, rest_2, maxOutageLength, simTime, faultType, sustainedOutageThreshold):
 	'function that returns a .csv of the random faults generated and the SAIDI/SAIFI values for a given glm, line for recloser, and distribution data'
 	
@@ -610,19 +635,13 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 
 		tree1 = protectionSmart(tree1, index, biggestKey, CLOCK_START, CLOCK_END)
 
-		numberOfCustomers, noReclSAIFI, noReclSAIDI, noReclMAIFI, mc1 = pullOutValuesSmart(tree1, workDir, sustainedOutageThreshold, lineNameForRecloser)
+		numberOfCustomers, noReclSAIFI, noReclSAIDI, noReclMAIFI, mc1 = pullOutValuesSmart(tree1, workDir, sustainedOutageThreshold)
 
 		tree, workDir, biggestKey = setupSystemSmart(seed, pathToGlm, workDir)
 
 		index = 1
 
-		tree2 = tree.copy()
-		#add a recloser
-		for key in tree2:
-			if tree2[key].get('name', '') == lineNameForRecloser:
-				tree[str(biggestKey*10 + index)] = {'object':'recloser','phases':tree[key]['phases'],'name':tree[key]['name'] + '_addedRecloser' , 'from':tree[key]['from'], 'to':tree[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
-				del tree[key]
-				index = index + 1
+		_installRecloser(tree, lineNameForRecloser)
 
 		# Add Reliability module
 		tree[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
@@ -635,7 +654,7 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 		replay_start = index
 		has_replay = False
 		if faultType is not None:
-			index = _addManualEvents(tree, biggestKey, index, mc1, lineNameForRecloser, faultType)
+			index = _addManualEvents(tree, biggestKey, index, mc1, faultType)
 			has_replay = index > replay_start
 
 			# Add fault_check object
@@ -647,16 +666,8 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 
 		tree = protectionSmart(tree, index, biggestKey, CLOCK_START, CLOCK_END)
 
-		# HACK: add a recloser to the first tree and graph to avoid extra data from manual outages
-		tree2 = tree1.copy()
-		#add a recloser
-		for key in tree2:
-			if tree2[key].get('name', '') == lineNameForRecloser:
-				tree1[str(biggestKey*10 + 999)] = {'object':'recloser','phases':tree1[key]['phases'],'name':tree1[key]['name'] + '_addedRecloser' , 'from':tree1[key]['from'], 'to':tree1[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
-				del tree1[key]
-
 		if has_replay:
-			numberOfCustomers, reclSAIFI, reclSAIDI, reclMAIFI, mc2 = pullOutValuesSmart(tree, workDir, sustainedOutageThreshold, lineNameForRecloser)
+			numberOfCustomers, reclSAIFI, reclSAIDI, reclMAIFI, mc2 = pullOutValuesSmart(tree, workDir, sustainedOutageThreshold)
 		else:
 			# No faults remain to replay. A second simulation would reference a missing eventgen.
 			reclSAIFI = reclSAIDI = reclMAIFI = 0.0
@@ -672,35 +683,14 @@ def recloserAnalysis(pathToGlm, pathToCsv, workDir, generateRandomFaults, lineFa
 	
 		tree, workDir, biggestKey, index = setupSystemOutage(pathToGlm, pathToCsv, workDir, lineNameForRecloser, simTime, faultType)
 
-		#add a recloser
-		for key in list(tree.keys()):
-			if tree[key].get('name', '') == lineNameForRecloser:
-				tree[str(biggestKey*10 + index)] = {'object':'recloser','phases':tree[key]['phases'],'name':tree[key]['name'] + '_addedRecloser' , 'from':tree[key]['from'], 'to':tree[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
-				del tree[key]
-				index = index + 1
-	
+		_installRecloser(tree, lineNameForRecloser)
 		tree = protectionOutage(tree)
 	
 		numberOfCustomers, reclSAIFI, reclSAIDI, reclMAIFI, mc2 = pullOutValuesOutage(tree, workDir, sustainedOutageThreshold)
 
-		tree1, workDir, biggestKey = setupSystemSmart(seed, pathToGlm, workDir)
-
-		tree1[str(biggestKey*10)] = {'module':'reliability','maximum_event_length':'18000','report_event_log':'true'}
-		index = 1
-		CLOCK_START = simTime
-		dt_start = parser.parse(CLOCK_START)
-		dt_end = dt_start + relativedelta(months=+12, weeks=+1, day=0, hour=0, minute=0, second=0)
-		CLOCK_END = str(dt_end)
-		CLOCK_RANGE = CLOCK_START + ',' + CLOCK_END
-
-		tree1 = protectionSmart(tree1, index, biggestKey, CLOCK_START, CLOCK_END)
-		# HACK: add a recloser to the first tree and graph to avoid extra data from manual outages
-		tree2 = tree1.copy()
-		#add a recloser
-		for key in tree2:
-			if tree2[key].get('name', '') == lineNameForRecloser:
-				tree1[str(biggestKey*10 + 999)] = {'object':'recloser','phases':tree1[key]['phases'],'name':tree1[key]['name'] + '_addedRecloser' , 'from':tree1[key]['from'], 'to':tree1[key]['to'], 'retry_time': '1 s', 'max_number_of_tries': '3'}
-				del tree1[key]
+	# Plot only the feeder and its new equipment.
+	tree1 = feeder.parse(pathToGlm)
+	_installRecloser(tree1, lineNameForRecloser)
 
 	return numberOfCustomers, mc1, mc2, tree1, {
 		'noRecl-SAIDI':noReclSAIDI,
@@ -757,9 +747,8 @@ def valueOfAdditionalRecloser(pathToGlm, pathToCsv, workDir, generateRandomFault
 		workDir = tempfile.mkdtemp()
 		print('@@@@@@', workDir)
 
-	exclude_line = lineNameForRecloser if generateRandomFaults == 'True' else None
-	before = _events(mc1, exclude_line)
-	after = _events(mc2, exclude_line)
+	before = _events(mc1)
+	after = _events(mc2)
 	costStatsHtml = _costTable(
 		_outageCosts(before, test1['noRecl-SAIDI'] * numberOfCustomers, rate, load_kw, labor, hardware),
 		_outageCosts(after, test1['recl-SAIDI'] * numberOfCustomers, rate, load_kw, labor, hardware))
