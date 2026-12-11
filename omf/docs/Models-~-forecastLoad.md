@@ -75,7 +75,7 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 |---|---|---|---|
 | Historical Curve (.csv file) (stored as `input_histCurve.csv`, named in `histCurveDataFileName`; name shown in `histFileName`) | `Texas_1pm.csv` | kW, temperature | Hourly load and temperature history, at least 26,280 rows (three years). The forecast starts on the day after its last complete day. |
 | Weather Forecast (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempFileName`) | `72hr_TexasTemp.csv` | same unit as `tempc` | Hourly temperature forecast for the 72 hours after the last complete day of history. |
-| Epochs (`epochs`) | 20 | training passes | Number of training epochs for each network. Used only when New Model? is True. |
+| Epochs (`epochs`) | 20 | training passes | Positive whole number of training epochs for each network. Used only when New Model? is True. |
 | New Model? (`newModel`) | False | True / False | True trains three new networks on the Historical Curve and saves them over the stored networks. False uses the stored networks. |
 | One-day model upload (stored as `input_one_day_model.h5`, named in `one_day_modelDataFileName`; name shown in `one_day_model_filename`) | `one_day_model.h5` | Keras .h5 | Network for tomorrow. |
 | Two-day model upload (stored as `input_two_day_model.h5`, named in `two_day_modelDataFileName`; name shown in `two_day_model_filename`) | `two_day_model.h5` | Keras .h5 | Network for day 2. |
@@ -129,7 +129,7 @@ The model checks that load and temperature are finite and each calendar field is
 
 #### Weather Forecast
 
-- A file with no header and one temperature per line, exactly 72 finite numeric values.
+- A file with no header or blank rows and one temperature per line, exactly 72 finite numeric values.
 - Lines 1 to 24 are hours 0 to 23 of tomorrow, lines 25 to 48 are day 2, and lines 49 to 72 are day 3.
 - If the file does not have exactly 72 numbers, the run stops with "The Weather Forecast file needs 72 hourly temperatures, one number per line."
 - Example from `omf/static/testFiles/72hr_TexasTemp.csv`:
@@ -327,7 +327,7 @@ The following limitation applies to older saved results until you rerun the mode
 ### Peak Likelihood
 
 - **History length.** At least three years of hourly history are needed.
-- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. The optional ml dependencies exclude Keras 3.16.0. Keras 3.15.0 and 3.15.1 both saved and reloaded a trained network in the same environment. A failed export leaves that network's previous file intact.
+- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. The optional ml dependencies exclude Keras 3.16.0. Keras 3.15.0 and 3.15.1 both saved and reloaded a trained network in the same environment. If training or export fails for any day, all three previous network files remain intact.
 - **Forecast horizon.** The likelihood covers only the displayed comparison period. Later days in the month could set a higher peak. The normal distribution and use of hourly MAPE as peak uncertainty are modeling assumptions.
 - **Fixed uncertainty band.** The shaded band on the Load forecast chart uses fixed percentages. The peak chart uses the network errors.
 
