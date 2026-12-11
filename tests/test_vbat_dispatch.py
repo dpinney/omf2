@@ -57,6 +57,20 @@ class DispatchTests(unittest.TestCase):
 
 
 class StackedDispatchTests(unittest.TestCase):
+    def test_arbitrage_hour_limit_accounts_for_deliverable_power(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='on',
+                      use_deferral='off', use_regulation='off', annual_peak_charge=0,
+                      avg_demand_charge=0, fuel_charge=1, peakPercentile=0.9,
+                      peakMultiplier=1, electricityCost=1)
+        # The idle first-hour fleet has more thermal headroom but cannot shed.
+        data = pd.DataFrame({'Load (kW)': 100., 'VB Power lower (kW)': [0., -5.],
+                             'VB Power upper (kW)': 5., 'VB Energy lower (kWh)': [-50., -5.],
+                             'VB Energy upper (kWh)': [50., 5.]}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([100, 100],))]:
+            with self.subTest(solver=solver.__name__):
+                out = solver(inputs, *args, data)
+                self.assertEqual(list(out['Net load (kW)']), [100, 95])
+
     def test_hour_limit_does_not_screen_out_the_only_overload(self):
         inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',
                       use_deferral='on', use_regulation='off', transformerThreshold=100,
