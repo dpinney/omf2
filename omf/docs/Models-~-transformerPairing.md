@@ -90,7 +90,7 @@ customer_2
 
 ![Number of flagged transformers vs. correlation coefficient threshold](images/transformerPairing_CorrelationCoefficient.png)
 
-This line plot shows the number of flagged transformers at each correlation coefficient threshold from 0.25 to 0.91, in steps of 0.01 (0.77 and 0.89 are not included). A transformer is flagged at a given threshold if any two customers on it have a voltage correlation below that threshold. The text on the plot ("Total Transformers = ...") gives the number of distinct transformer labels in the current label file (74 for the demo). The screenshot comes from an earlier demo data set, so the totals in a new run may differ. The model makes its corrections at a threshold of 0.7.
+This line plot shows the number of flagged transformers at each correlation coefficient threshold from 0.25 to 0.91, in steps of 0.01. A transformer is flagged at a given threshold if any two customers on it have a voltage correlation below that threshold. The text on the plot ("Total Transformers = ...") gives the number of distinct transformer labels in the current label file (74 for the demo). The screenshot comes from an earlier demo data set, so the totals in a new run may differ. The model makes its corrections at a threshold of 0.7.
 
 **Customers Whose Transformer Labels/Groupings Have Changed.** A table, sorted by customer ID as text (so `customer_10` comes before `customer_2`), with these columns:
 
@@ -113,7 +113,7 @@ The raw output files listed below the outputs include:
 
 - `outputs_ChangedCustomers_M2T.csv`
 - `outputs_ImprovementStats.csv` when verified labels are available
-- `outputs_RankedFlaggedTransformers.csv`: the transformers flagged at the 0.7 threshold, in label order (despite the name, not ranked)
+- `outputs_RankedFlaggedTransformers.csv`: the transformers flagged at the 0.7 threshold, ranked by the first threshold at which each was flagged. Lower thresholds come first, with ties in label order
 - `CCThresholdSweep_NumFlaggedTrans_LINE.png`
 - the full label table: `outputs_PredictedTransformerLabels.csv` for Reactive Power, or `outputsAll_M2T_NoQ.csv` for Customer LatLong. The `Actual Transformer Labels` column appears only when verified labels are available.
 - pickled regression matrices (`r2AffinityMatrix.pkl`, `regRDistMatrix.pkl`, `mseMatrix.pkl` and others)
@@ -123,16 +123,18 @@ The raw output files listed below the outputs include:
 Both algorithms share the first three steps.
 
 1. **Per unit and differencing.** Each customer's voltage is divided by the nearest base voltage (120, 240 or 7,200 V). The model then takes the change from one time step to the next.
-2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. Each window excludes customers with missing or constant voltage changes. Each customer must share at least one usable window with another customer. The model takes the median correlation for each pair over the usable windows.
+2. **Correlation.** Pairwise Pearson correlation coefficients of the voltage changes are computed in windows of 384 samples. Each window excludes customers with missing or constant voltage changes. Each customer must share at least one usable window with another customer. The model takes the median correlation for each pair over its shared windows. Pairs without shared windows provide no evidence for flagging or correlation-based matching.
 3. **Flagging.** The model sweeps thresholds from 0.25 to 0.91 and counts flagged transformers at each one (the plot). At the fixed threshold of 0.7, every transformer with a customer pair correlated below 0.7 is flagged. A transformer with only one customer is never flagged.
-4. **Reassignment.**
-    - **Reactive Power.** For each pair of customers, a linear regression of the difference between their voltages on their real and reactive currents (P/V and Q/V) estimates the resistance and reactance "distance" between them, along with a mean squared error (MSE). Pairs whose MSE is more than 0.02 above the smallest MSE are treated as far apart.
+4. **Reassignment.** Only simultaneous voltage and power readings count toward a regression. A fit must have more observations than parameters, including the intercept. This requires at least six readings per pair for Reactive Power and four for Customer LatLong. If a meter under consideration has no usable fit with any other meter, check power data coverage before rerunning.
+    - **Reactive Power.** For each pair of customers, a linear regression of the difference between their voltages on their real and reactive currents (P/V and Q/V) estimates the resistance and reactance "distance" between them, along with a mean squared error (MSE). The four current columns must be linearly independent after centering so the fit can estimate the reactances. Pairs whose MSE is more than 0.02 above the smallest MSE are treated as far apart.
         - On each flagged transformer, a customer that correlates with none of its labeled neighbors is either given its own new transformer or grouped with the customers within a reactance distance of 0.046.
         - If a customer agrees with only a minority of its labeled neighbors, the model looks at the nearest customer (by reactance distance) on another transformer. If that customer is 0.046 or more away, or no other transformer exists, the minority group gets a new label. Otherwise, every customer within 0.046 of the current customer gets a new shared label.
         - The majority group keeps its label.
-    - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. A customer on a flagged transformer takes the transformer label of the eligible peer with the lowest MSE. A peer must have a valid regression fit, a voltage correlation of at least 0.7, and be within 300 coordinate units.
+    - **Customer LatLong.** The same pairwise regression with real current only (no reactive power) gives an MSE for each pair. A customer on a flagged transformer selects the eligible peer with the lowest MSE. Ties are broken by customer ID. A peer must have a valid regression fit, a voltage correlation of at least 0.7, and be within 300 coordinate units.
 
-        When no peer qualifies, the customer gets a new negative label. The exception is a customer who is the last one left on its original transformer, who keeps the original label.
+        The model resolves chains of matches together. For example, if A chooses B and B chooses C on an unflagged transformer, A and B both follow C. The distance limit applies to each direct match. Groups whose members all favor their original transformer stay together if eligible pairs connect them.
+
+        A group that reaches an unflagged transformer keeps that label. Of the remaining groups, larger groups get first choice of the most frequent available label among their members. Groups with no remaining label get a new negative one. A customer without an eligible peer counts as a group of one. If a meter has no correlation observations with any of its recorded neighbors, the distance method leaves its assignment unchanged.
 
 5. **Optional scoring.** When verified labels are available, the model compares each original and predicted group with the verified groups and counts incorrectly grouped transformers.
 
