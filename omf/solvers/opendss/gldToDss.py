@@ -36,7 +36,7 @@ _TRANSFORMER_TYPES = {'1': 'WYE_WYE', '2': 'DELTA_DELTA', '3': 'DELTA_GWYE', '4'
 _REGULATOR_TYPES = {'1': 'WYE_WYE', '2': 'OPEN_DELTA_ABBC', '3': 'OPEN_DELTA_BCAC', '4': 'OPEN_DELTA_CABA', '5': 'CLOSED_DELTA'}
 _ANGLES = {'A': 0, 'B': -120, 'C': 120, 'AB': 30, 'BC': -90, 'CA': 150} # Nominal phase and line-to-line angles, degrees.
 
-def gldTreeToDss(tree, outputPath, values=None, linkElements=None):
+def gldTreeToDss(tree, outputPath, values=None, linkElements=None, sourceImpedance=None):
 	''' Write the GridLAB-D feeder tree (left unchanged) to outputPath as an OpenDSS circuit and return {gldNodeName:
 	dssBusName}; a child node maps to its parent's bus. Phases A, B, C are OpenDSS nodes 1, 2, 3, and a split-phase
 	secondary's legs are nodes 1 and 2. values maps 'object.property', or a player or schedule name, to its value at
@@ -45,7 +45,8 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None):
 	whose NAME is missing from values takes NAME as 1.0, with a warning. Houses and their
 	end uses have no static OpenDSS equivalent and are skipped with a warning; to keep their snapshot load, put it on
 	the parent meter, for example {'meter1.power_1': 1200+300j, 'meter1.power_2': 1100+250j}.
-	When supplied, linkElements receives each original link name and the DSS elements written for it. '''
+	When supplied, linkElements receives each original link name and the DSS elements written for it.
+	sourceImpedance optionally supplies (R1, X1, R0, X0) in ohms at a single balanced three-phase swing bus. '''
 	values = values or {}
 	obs = _prepare(tree, values)
 	nodes = {name: ob for name, ob in obs.items() if ob['object'] in _NODES}
@@ -86,18 +87,21 @@ def gldTreeToDss(tree, outputPath, values=None, linkElements=None):
 			queue += [(other, volts * scale) for other, scale in neighbors[bus]]
 	for root in set(roots.values()) - set(base):
 		base[root] = _num(nodes[root], 'nominal_voltage') or 1.0 # An island no link joins to the swing bus.
-	# The swing bus as an ideal source: one three-phase source when balanced, else one per phase.
+	# The default approximates an ideal swing bus. Independent phase sources cannot represent mutual impedance.
+	r1, x1, r0, x0 = sourceImpedance if sourceImpedance is not None else (0, 0.0001, 0, 0.0001)
 	out = ['set defaultbasefrequency=60']
 	for name in swings:
 		volts = _swingVolts(nodes[name])
 		balanced = ''.join(volts) == 'ABC' and all(abs(volts[p] / volts['A'] / cmath.rect(1, math.radians(_ANGLES[p])) - 1) < 1e-6
 			for p in 'BC')
+		if sourceImpedance is not None and (len(swings) != 1 or not balanced):
+			raise ValueError('Source sequence impedances require one balanced three-phase SWING bus.')
 		for phases in ['ABC'] if balanced else volts:
 			first = splitext(basename(outputPath))[0] if len(out) == 1 else None # The first source defines the circuit.
 			kind = f'circuit.{_dssName(first, names)}' if first else f'vsource.{_dssName(name + "_" + phases, names)}'
 			out.append(f'new object={kind} phases={len(phases)} bus1={busOf[name]}{_dssNodes(phases)} '
 				f'basekv={abs(volts[phases[0]]) * len(phases) ** 0.5 / 1000:.9g} pu=1 '
-				f'angle={math.degrees(cmath.phase(volts[phases[0]])):.9g} r1=0 x1=0.0001 r0=0 x0=0.0001')
+				f'angle={math.degrees(cmath.phase(volts[phases[0]])):.9g} r1={r1:.9g} x1={x1:.9g} r0={r0:.9g} x0={x0:.9g}')
 	lineCap = any(str(ob.get('line_capacitance', '')).lower() in ('true', '1') for ob in tree.values() if isinstance(ob, dict))
 	codes, deltaBuses, linked = {}, set(), {busOf[name] for name in swings}
 	for ob in links:

@@ -188,6 +188,14 @@
 				</label>
 				<input type="text" id="faultVoltsThreshold" name="faultVoltsThreshold" value="{{allInputDataDict.faultVoltsThreshold}}" required="required"/>
 			</div>
+			{% for key, description in [('R1', 'Positive-sequence resistance'), ('X1', 'Positive-sequence reactance'), ('R0', 'Zero-sequence resistance'), ('X0', 'Zero-sequence reactance')] %}
+			<div class="shortInput">
+				<label class="tooltip" for="source{{key}}">Source {{key}} (Ω) <i>optional</i>
+					<span class="classic">{{description}} at the three-phase swing bus. Enter all four source values in ohms or leave all four blank for the ideal source.</span>
+				</label>
+				<input type="number" step="any" min="0" id="source{{key}}" name="source{{key}}" value="{{ allInputDataDict.get('source' + key, '') | e }}"/>
+			</div>
+			{% endfor %}
 			<div class="shortInput">
 				<label class="tooltip">Peak Load (.csv file) <i>optional</i>
 					<span class="classic">Please see the documentation at the green 'Help?' link above for more information including the expected file format</span>
@@ -526,6 +534,9 @@
 
 		<p class="reportTitle" style="page-break-before:always">Tap Changes</p>
 		<div class="content tableContainer">
+			{% if allOutputDataDict.fixedTaps %}
+			<p>DER Off shows the tap positions the regulator would select independently. For each load, the power flow, flicker and fault calculations keep the DER On taps fixed to represent the instant the DER trips.</p>
+			{% endif %}
 			<table class="sortable" id="tapChanges">
 			<thead><tr> <th>Load Condition</th> <th>Location</th> <th>Tap Position DER On</th> <th>Tap Position DER Off</th> <th>Difference</th> </tr></thead>
 			</table>
@@ -539,7 +550,14 @@
 
 		<p class="reportTitle" style="page-break-before:always">Short Circuit Analysis</p>
 		<div class="content tableContainer">
-			<p>The highest phase current, in amps, during a fault to ground at the POI: on one phase (SLG) or on all of its phases (TLG). The DER gives the fault at most 1.2 times its current at nominal voltage, as a current-limited inverter. The substation is an ideal source, as in GridLAB-D, so all fault currents are upper bounds.</p>
+			<p>The tables show the highest phase current in amps during a fault to ground on one phase (SLG) or all phases (TLG) at the POI. The inverter limits the DER contribution to 1.2 times its current at nominal voltage.
+			{% if allOutputDataDict.sourceImpedance %}
+			{% set z = allOutputDataDict.sourceImpedance %}
+			The substation source uses R1 = {{ z[0] }} Ω, X1 = {{ z[1] }} Ω, R0 = {{ z[2] }} Ω and X0 = {{ z[3] }} Ω.
+			{% else %}
+			The ideal substation source can overstate fault currents.
+			{% endif %}
+			</p>
 			<p>DER Breaker Fault Current</p>
 			<table class="sortable" id="faultBreaker">
 			<thead><tr>
@@ -590,13 +608,13 @@
 
 		<p class="reportTitle" style="page-break-before:always">Effective Grounding Screening</p>
 		<div class="content tableContainer">
-			<p>Faults to ground at the POI: the post-fault voltage is the highest phase voltage at the POI during the fault. The substation stays connected, so the screen shows how well the feeder is grounded, not the voltage the DER could raise in an island once the substation breaker opens. At a single-phase POI the only phase is the faulted one, so the screen cannot flag there.</p>
+			<p>This screen applies to grid-connected operation only. The substation stays connected throughout the fault. A single-phase POI has no unfaulted phase to screen. When all phases are faulted, the residual voltage cannot establish effective grounding.</p>
 			<table class="sortable" id="faultPOIVolts">
 			<thead><tr> <th>DER Status</th> <th>Fault Location</th> <th>Fault Type</th> <th>Pre-fault Voltage</th> <th>Post-fault Voltage</th> <th>Post-fault Percent</th> </tr></thead>
 			</table>
 			<script type="text/javascript">
 				allOutputData['faultPOIVolts'].forEach(function(v) {
-					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5].toFixed(2)], v[6])
+					addRow('faultPOIVolts', [v[0], v[1], v[2], v[3].toFixed(2), v[4].toFixed(2), v[5] === null ? 'N/A' : v[5].toFixed(2)], v[6])
 				})
 			</script> 
 			<span style="color: red">Post-fault voltage  values as a percent of the pre-fault voltage that are greater than or equal to the input threshold are displayed in red</span>
