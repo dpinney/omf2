@@ -30,10 +30,15 @@ def transform_input_to_matrices(input_file, num_buses, v_base=240):
     # Step 1: Load and convert time
     data = pd.read_csv(input_file, converters={'busname': str})
     data['datetime'] = pd.to_datetime(data['datetime'])
+    unique_bus_names = data['busname'].unique()
+    if data['datetime'].isna().any() or data.duplicated(['busname', 'datetime']).any():
+        raise ValueError("Pairing requires a single reading for each meter and timestamp.")
 
     # Step 2: Detect resolution (in minutes)
     sample_bus = data['busname'].iloc[0]
     sample_times = data[data['busname'] == sample_bus]['datetime'].sort_values()
+    if len(sample_times) < 2:
+        raise ValueError("Pairing requires multiple timestamps per meter.")
     resolution_seconds = sample_times.diff().dt.total_seconds().dropna().mode()[0]
     resolution_minutes = resolution_seconds / 60
 
@@ -60,7 +65,9 @@ def transform_input_to_matrices(input_file, num_buses, v_base=240):
 
             complete_months = []
             for month in month_counts.columns:
-                expected_points = month.days_in_month * int(24 * 60 / resolution_minutes)
+                # February 29 was removed before checking coverage.
+                days = 28 if month.month == 2 else month.days_in_month
+                expected_points = days * int(24 * 60 / resolution_minutes)
                 if (month_counts[month] == expected_points).all():
                     complete_months.append(month)
 
@@ -82,12 +89,19 @@ def transform_input_to_matrices(input_file, num_buses, v_base=240):
     # Step 5: Build matrices
     P, V, bus = [], [], []
     bus_name_mapping = {}
-    unique_bus_names = data['busname'].unique()
+    # Correlation compares simultaneous changes. Equal row counts alone
+    # cannot establish that the readings describe the same intervals.
+    groups = data.sort_values('datetime').groupby('busname', sort=False)
+    timeline = pd.DatetimeIndex(data['datetime'].unique()).sort_values()
 
     for index, new_bus_name in enumerate(unique_bus_names, start=1):
         old_bus_name = f"bus{index}"
         bus_name_mapping[old_bus_name] = new_bus_name
-        bus_data = data[data['busname'] == new_bus_name]
+        if new_bus_name not in groups.groups:
+            raise ValueError(f"No usable timestamps for meter {new_bus_name!r}.")
+        bus_data = groups.get_group(new_bus_name)
+        if not timeline.equals(pd.DatetimeIndex(bus_data['datetime'])):
+            raise ValueError(f"Meter {new_bus_name!r} is missing a matching timestamp.")
         P.append(bus_data['kw_reading'].values)
         V.append(bus_data['v_reading'].values / v_base)
         bus.append(old_bus_name)
@@ -851,30 +865,14 @@ def generate_transformer_customer_mapping(
     Returns:
     - Final_results (pd.DataFrame): DataFrame containing the final mapping with new bus names.
     """
-    # NOTE coordinates data now ASSERTS busname
-    # generate bus name to int map
-    bus_to_int_map = {val: int(str(key).replace('bus', '')) for key, val in bus_name_mapping.items()}
-    coordinates_data["Customer Index"] = [bus_to_int_map[b] for b in bus_to_int_map.keys()]
-
-    # Prepare a DataFrame for exporting
-    rows = []
-    for transformer_idx, customer_group in enumerate(sorted_result, start=1):
-        for customer_idx in customer_group:
-            # Fetch X and Y coordinates for the current customer
-            x_coord = coordinates_data.loc[coordinates_data['Customer Index'] == customer_idx, 'X'].values[0]
-            y_coord = coordinates_data.loc[coordinates_data['Customer Index'] == customer_idx, 'Y'].values[0]
-            rows.append([customer_idx, transformer_idx, x_coord, y_coord])
-
-    # Convert rows to DataFrame
-    export_data = pd.DataFrame(rows, columns=["Customer Index", "Transformer Index", "X", "Y"])
-    # Sort the data by "Customer Index"
-    export_data = export_data.sort_values(by="Customer Index", ascending=True)
-
-    # Replace old bus names with new bus names
-    export_data["busname"] = [bus_name_mapping[b] for b in bus]
-
-    # drop customer index here
-    Final_results = export_data[['busname', 'Transformer Index', 'X', 'Y']]
+    # Group members are one-based indices into the meter matrix.
+    rows = [(bus_name_mapping[bus[customer_idx - 1]], transformer_idx)
+            for transformer_idx, group in enumerate(sorted_result, start=1)
+            for customer_idx in group]
+    assignments = pd.DataFrame(rows, columns=['busname', 'Transformer Index'])
+    Final_results = assignments.merge(coordinates_data[['busname', 'X', 'Y']],
+                                      on='busname', validate='one_to_one', how='left')
+    Final_results = Final_results.set_index('busname').loc[[bus_name_mapping[b] for b in bus]].reset_index()
 
     # Export to CSV
     Final_results.to_csv(output_file, index=False)
@@ -894,15 +892,10 @@ def get_groupings(
     perform customer transformer grouping, return grouping results
     """
 
-    input_data = pd.read_csv(input_meter_data_fp, converters={'busname': str})
-    bus_names = input_data['busname'].unique()
-    node_number = len(bus_names)
-
-    # NOTE: this num_buses input is not used.
-    # NOTE: changed 20250501 - added resolution_minutes as return...
     P, V, bus, bus_name_mapping, resolution_minutes = transform_input_to_matrices(
-        input_meter_data_fp,
-        num_buses='not used...')
+        input_meter_data_fp, num_buses=None)
+    bus_names = [bus_name_mapping[b] for b in bus]
+    node_number = len(bus_names)
 
     # make distance matrix from bus coords
     if bus_coords_fp is None:
@@ -915,6 +908,11 @@ def get_groupings(
         coords['Y'] = no_coord_val
     else:
         coords = pd.read_csv(bus_coords_fp, converters={'busname': str})
+        if coords['busname'].duplicated().any():
+            raise ValueError("Bus coordinates must provide one row per meter.")
+        coords = coords.set_index('busname').reindex(bus_names).reset_index()
+        if not np.isfinite(coords[['X', 'Y']].to_numpy(dtype=float)).all():
+            raise ValueError("Bus coordinates must include finite X and Y values for each meter.")
 
     # create distance matrix
     z = np.array([complex(row['X'], row['Y']) for _, row in coords.iterrows()])

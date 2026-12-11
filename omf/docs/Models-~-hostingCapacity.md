@@ -121,7 +121,7 @@ Customer to Transformer Pairing information is required for thermal-constrained 
 
 **Input 11 - Num of Transformers in System** (`numOfXfmrs`, default 12) := Must be a whole number. Entering 0 means the count is unknown: the pairing is then computed without a transformer count and without bus coordinates (Input 12 is treated as False and Input 13 is not used), and a "Num of Transformers Note" is shown. <br />
 **Input 12 - Exact Num of Transformers** (`exactXfmrs`, default False) := If the number of transformers inputted in the previous box is the exact number, set as True. Otherwise set as False.<br />
-**Input 13 - Bus Coords** (`busCoordsDataFileName`, uploaded file name shown in `busCoordsUIDisplay`; default `input_busCoords.csv`, 46 rows) := Customer bus coordinates used to calculate the transformer-customer pairing. In Compute mode this file is always used unless Input 11 is 0.
+**Input 13 - Bus Coords** (`busCoordsDataFileName`, uploaded file name shown in `busCoordsUIDisplay`; default `input_busCoords.csv`, 46 rows) := Customer bus coordinates used to calculate the transformer-customer pairing. In Compute mode this file is always used unless Input 11 is 0. Supply one coordinate pair for each exact meter ID, preserving any leading zeros. The pairing algorithm matches coordinates by ID and aligns readings by timestamp before comparing voltage changes. Each meter must have one reading at every timestamp used for pairing.
 
 | Input Title      | Input Datatype                               |
 | -------------    | -------------                                |
