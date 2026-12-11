@@ -216,7 +216,7 @@ Data table of value outputs from the Model Based or Traditional Hosting Capacity
 
 ### Downline Load Outputs
 
-The downline load method converts the circuit to a directed graph. For each bus, it adds up the kW of every load downstream of that bus, then subtracts the kW of downstream generators, the rated kW of downstream storage, and an amount for each downstream PV system (see Limitations). The result is a rough estimate of how much generation the bus could serve locally. The buses `eq_source_bus` and `bus_xfmr` are left out.
+The downline load method converts the circuit to a directed graph. It applies device edits, enable and disable commands, and whole-terminal switch operations. On a radial network with one source it traces branches away from that source, even if some equipment terminals are reversed. Meshed sections, islands without a source and networks with multiple sources use the entered terminal order. For each bus, it adds up the kW of every load downstream of that bus, then subtracts the kW of downstream generators, the rated kW of downstream storage, and an amount for each downstream PV system (see Limitations). The result is a rough estimate of how much generation the bus could serve locally. The buses `eq_source_bus` and `bus_xfmr` are left out.
 
 The page shows the runtime and a table with columns `bus` and `kw` (net downstream load in kW). The note above the table reads "Load = generation - storage - pvsystem"; the value actually calculated is load minus generation, storage and PV.
 
@@ -236,7 +236,7 @@ The model folder holds these result files: `outputMohcaVoltageHC.csv` (sandia1 v
 * The report lists buses where the circuit or trial generator failed to solve. Their limits are omitted from the chart and table. The run stops if no load bus yields a valid result.
 * DG Power Factor must be between 0 and 1; a leading/lagging sign is not accepted.
 * The Iowa State (`iastate`) algorithm option currently fails with an error and does not use the uploaded meter data file.
-* In the downline method, each PV system is subtracted as its kV rating times its power factor rather than its kW output.
+* The downline estimate subtracts PV nameplate kW times irradiance, capped by inverter kVA times the absolute power factor when given. It ignores conversion losses and phase-specific switching.
 * The model writes `color.omd` into the model folder. Because the model uses the first `.omd` file it finds there as the circuit, a later run can pick up `color.omd` instead of the original circuit. `color.omd` is also kept between runs: when the AMI-based method is Off, the model-based and downline results are added to the existing `color.omd`, so the map can still list, and color on load by, AMI-based or other results from an earlier run, and a repeated model-based-only or downline-only run does not color the map on load.
 * If the meter data file has the wrong format, the error message links to an old wiki page; the format is described on this page under Input 3.
 

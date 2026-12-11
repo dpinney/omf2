@@ -449,7 +449,7 @@ def get_bus_phasing_map(path_to_dss):
 		for row in volt_df.itertuples()}
 
 def _activeDevices(tree):
-	"""Apply edits and whole-terminal switching before building a bus-level graph."""
+	"""Resolve final enabled devices and whole-terminal switching for static estimates."""
 	devices = {}
 	openTerminals = {}
 	for row in tree:
@@ -458,7 +458,14 @@ def _activeDevices(tree):
 			continue
 		command = row.get('!CMD', 'new')
 		if command == 'new':
-			devices[name] = row.copy()
+			# A new circuit creates the editable source Vsource.source.
+			if name.startswith('circuit.'):
+				name = 'vsource.source'
+				devices[name] = {'bus1': 'sourcebus', **row, 'object': name}
+			else:
+				devices[name] = row.copy()
+		elif command in ('enable', 'disable') and name in devices:
+			devices[name]['enabled'] = 'yes' if command == 'enable' else 'no'
 		elif command == 'edit' and name in devices:
 			devices[name].update({k: v for k, v in row.items() if k != '!CMD'})
 		elif command in ('open', 'close') and str(row.get('cond', 0)) == '0':
@@ -621,6 +628,8 @@ def dss_to_nx_fulldata( dssFilePath, tree=None, fullData = True ):
 
 	# Add edges from lines
 	tree = _activeDevices(tree)
+	G.graph['sources'] = {item['bus1'].partition('.')[0] for item in tree
+		if item['object'].startswith('vsource.') and 'bus1' in item}
 	lines = [x for x in tree if x.get('object', 'N/A').startswith('line.')]
 	lines_bus1 = [x.split('.')[0] for x in [x['bus1'] for x in lines if 'bus1' in x]]
 	lines_bus2 = [x.split('.')[0] for x in [x['bus2'] for x in lines if 'bus2' in x]]
