@@ -17,6 +17,17 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Infeasible'):
                 vbat.pulpFunc(inputs, [10] * 8760, [1] * 8760, [1] * 8760, [2] * 8760, [(0, 8760)])
 
+    def test_rounded_first_solution_does_not_make_the_tie_break_infeasible(self):
+        model = pulp.LpProblem("rounded_peak", pulp.LpMinimize)
+        power = {0: pulp.LpVariable("power", lowBound=-20000 / 3, upBound=0)}
+        peak = pulp.LpVariable("peak", lowBound=0)
+        model += peak >= 10000 + power[0]
+        model += peak
+        # CBC can round the hourly reduction slightly beyond the exact bound.
+        power[0].varValue = -6666.6667
+        vbat.VB.minimize_activity(model, power, peak, [10000], [[0]], solver=pulp.PULP_CBC_CMD(msg=False))
+        self.assertAlmostEqual(power[0].varValue, -20000 / 3, delta=.0004)
+
     def test_idle_hours_do_not_generate_energy_savings_between_peaks(self):
         # Every month starts at a fixed 20 kW. Only February's first
         # hour can be shaved. It requires precharging across the boundary.
@@ -139,6 +150,20 @@ class StackedDispatchTests(unittest.TestCase):
                 result = solver(inputs, *args, data)
                 self.assertEqual(list(result['Net load (kW)']), [90, 100])
                 self.assertEqual(list(result['Hour used']), [0, 1])
+
+    def test_deferral_uses_a_scarce_dispatch_hour_at_the_largest_overload(self):
+        inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',
+                      use_deferral='on', use_regulation='off', transformerThreshold=100,
+                      annual_peak_charge=0, avg_demand_charge=0, fuel_charge=0,
+                      peakPercentile=.9, peakMultiplier=5, electricityCost=.1)
+        # With only one eligible hour the best attainable peak is 101 kW.
+        data = pd.DataFrame({'Load (kW)': [101., 110.], 'VB Power lower (kW)': -10.,
+                             'VB Power upper (kW)': 10., 'VB Energy lower (kWh)': -10.,
+                             'VB Energy upper (kWh)': 10.}, index=[1, 2])
+        for solver, args in [(vbat.VB.run_okec, ()), (vbat.VB.run_fhec, ([5, 1],))]:
+            with self.subTest(solver=solver.__name__):
+                result = solver(inputs, *args, data)
+                self.assertEqual(list(result['Net load (kW)']), [101, 101])
 
     def test_regulation_call_preserves_transformer_deferral(self):
         inputs = dict(capacitance=2, resistance=2, userHourLimit=1, use_arbitrage='off',

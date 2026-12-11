@@ -385,14 +385,16 @@ def _eligible_hours(ind, data, profits, limit):
         raise ValueError("Dispatch Limit must be between zero and the number of input hours.")
     if "on" not in (ind["use_deferral"], ind["use_arbitrage"], ind["use_regulation"]):
         return set()
-    overloads = set()
+    overloads = {}
     if ind["use_deferral"] == "on":
-        above = data["Load (kW)"] > float(ind["transformerThreshold"])
+        excess = data["Load (kW)"] - float(ind["transformerThreshold"])
         can_shed = data["VB Power lower (kW)"] < 0
-        overloads = set(data.index[above & can_shed])
+        # The objective penalizes the largest overload. If the hour budget
+        # runs out, reducing a smaller load cannot bring that peak down.
+        overloads = excess[(excess > 0) & can_shed].to_dict()
         if not overloads and "on" not in (ind["use_arbitrage"], ind["use_regulation"]):
             return set()
-    ranked = sorted(profits, key=lambda row: (row["Hour"] in overloads, row["Profit"]), reverse=True)
+    ranked = sorted(profits, key=lambda row: (overloads.get(row["Hour"], 0), row["Profit"]), reverse=True)
     return {row["Hour"] for row in ranked[:limit]}
 
 
