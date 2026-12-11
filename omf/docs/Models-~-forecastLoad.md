@@ -271,7 +271,7 @@ The method uses the actual temperature for hour *w*, not a forecast.
   - one-hot hour of day, day of week and month
   - flags for six NERC holidays: New Year's, Memorial, Independence, Labor, Thanksgiving and Christmas
   - temperature and temperature squared
-- Load, year and temperature are z-scored. Random Gaussian noise (σ = 2.5) is added to temperature before scaling.
+- The model estimates the mean and standard deviation of each continuous feature from the training rows only, then uses those values to scale both training and test rows. Random Gaussian noise (σ = 2.5) is added to temperature before scaling.
 - The network has five dense ReLU layers, each as wide as the number of features, and one output.
 - Training: Nadam optimizer (learning rate 0.002), MAPE loss, 20 epochs.
 - The model trains on every row except the last 8,760 and predicts the last 8,760.

@@ -50,7 +50,7 @@ def work(modelDir, inputDict):
 	df = df.sort_values('dates').reset_index(drop=True)
 	if df['dates'].duplicated().any():
 		raise ValueError("The neural network history must contain one load per timestamp.")
-	all_X, all_y = loadForecast.makeUsefulDf(df)
+	all_X, all_y = loadForecast.backtest_features(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
 	test_dates = df['dates'].iloc[-8760:]

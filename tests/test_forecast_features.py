@@ -79,3 +79,34 @@ class ForecastFeatureTests(unittest.TestCase):
         windows, targets = forecast.makeUsefulDf(history, noise=0, structure='3D')
         self.assertEqual(len(windows), len(targets))
         self.assertTrue(np.isfinite(windows).all())
+
+
+class NeuralBacktestTests(unittest.TestCase):
+    def test_a_future_load_spike_cannot_change_earlier_training_features(self):
+        dates = pd.date_range("2021-01-01", periods=3 * 8760, freq="h")
+        history = pd.DataFrame({"dates": dates, "load": 10. + dates.hour, "tempc": dates.hour})
+        inputs = dict(demandTempDataFileName="demand.csv", simStartDate="2020-01-01",
+                      rollingWindow=2, upBound=1.05, lowBound=0.95, alpha=.95, beta=.05)
+        with TemporaryDirectory() as folder, patch.object(pd, "read_csv", return_value=pd.DataFrame([[5, 2]] * 337)), \
+                patch.object(forecastLoad, "_history", return_value=history), \
+                patch.object(np.random, "normal", return_value=np.zeros(len(history))), \
+                patch.object(forecast, "neural_net_predictions", return_value=([5.] * 8760, {"test": 1})) as predict:
+            forecastLoad.work(folder, inputs)
+            original = predict.call_args.args[0]
+            history.loc[len(history) - 1, ["load", "tempc"]] = [1e6, 50]
+            forecastLoad.work(folder, inputs)
+        revised = predict.call_args.args[0]
+        pd.testing.assert_frame_equal(original.iloc[:-1], revised.iloc[:-1])
+        self.assertNotEqual(original["temp_n"].iloc[-1], revised["temp_n"].iloc[-1])
+
+    def test_plotted_loads_are_the_predictions_that_were_scored(self):
+        class Network:
+            calls = 0
+
+            def predict(self, x, verbose):
+                self.calls += 1
+                return np.full((len(x), 1), self.calls, dtype=float)
+
+        loads = pd.Series(np.ones(8760 + 24))
+        predictions, scores = forecast.neural_net_predictions(loads.to_frame(), loads, model=Network())
+        self.assertEqual(scores["test"], forecast.MAPE(predictions, loads.iloc[-8760:]))
