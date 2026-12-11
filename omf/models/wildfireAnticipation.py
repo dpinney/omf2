@@ -3,6 +3,7 @@ Estimate wildfire risk for user-specified US geographic regions and package map 
 for OMF resilience workflows.
 """
 import base64, json, requests, shutil
+import datetime as dt
 from io import BytesIO
 from zipfile import is_zipfile
 from pathlib import Path
@@ -41,6 +42,26 @@ def _locations(data):
 	return points
 
 
+def _forecast_dates(data):
+	"""Keep a slot for every DWML start, even if one timestamp is missing."""
+	dates = {}
+	for layout in _items(data.get('time-layout')):
+		if not isinstance(layout, dict) or not layout.get('layout-key'):
+			continue
+		days = []
+		for value in _items(layout.get('start-valid-time')):
+			stamp = value.get('#text') if isinstance(value, dict) else value
+			try:
+				start = dt.datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+				if start.tzinfo:
+					start = start.astimezone(dt.timezone.utc)
+				days.append(start.date())
+			except ValueError:
+				days.append(None)
+		dates[layout['layout-key']] = days
+	return dates
+
+
 def process_risk(api_results, forecast_time, area=None):
 	"""Find each hazard's maximum known daily risk at points covered by the selected area."""
 	if not 0 <= forecast_time <= 6:
@@ -53,10 +74,12 @@ def process_risk(api_results, forecast_time, area=None):
 	dwml = api_results.get('dwml')
 	if not isinstance(dwml, dict):
 		return 'Unknown', 'Unknown'
+	forecasts = []
 	for data in _items(dwml.get('data')):
 		if not isinstance(data, dict):
 			continue
 		locations = _locations(data)
+		dates = _forecast_dates(data)
 		for point in _items(data.get('parameters')):
 			if not isinstance(point, dict):
 				continue
@@ -70,15 +93,28 @@ def process_risk(api_results, forecast_time, area=None):
 			for series in _items(point.get('fire-weather')):
 				if not isinstance(series, dict):
 					continue
-				values = _items(series.get('value'))
-				if forecast_time >= len(values):
-					continue
-				value = values[forecast_time]
-				if isinstance(value, dict):
-					value = value.get('#text')
-				for hazard, scale in scales.items():
-					if hazard in series.get('@type', '').lower() and value in scale:
-						ranks[hazard] = max(ranks[hazard], scale.index(value))
+				key = series.get('@time-layout')
+				forecasts.append((series, dates.get(key, []) if key else None))
+
+	# A later start or missing day in one series must not shift its hazards
+	# onto another series' day. Old responses without a layout use ordinal days.
+	first = min((day for _, days in forecasts for day in (days or []) if day), default=None)
+	selected = first + dt.timedelta(days=forecast_time) if first else None
+	for series, days in forecasts:
+		values = _items(series.get('value'))
+		if days is None:
+			values = values[forecast_time:forecast_time + 1]
+		elif len(days) != len(values):
+			# A truncated series cannot be matched to its dates reliably.
+			continue
+		else:
+			values = [v for day, v in zip(days, values) if day and day == selected]
+		for value in values:
+			if isinstance(value, dict):
+				value = value.get('#text')
+			for hazard, scale in scales.items():
+				if hazard in series.get('@type', '').lower() and value in scale:
+					ranks[hazard] = max(ranks[hazard], scale.index(value))
 	return tuple(scales[key][rank] if rank >= 0 else 'Unknown' for key, rank in ranks.items())
 
 

@@ -55,3 +55,47 @@ class WildfireForecastTests(unittest.TestCase):
         self.assertEqual(ids, ['shape-2', 'shape-1', '0', 'shape-3'])
         self.assertEqual(result['fire_risk_from_map'], dict.fromkeys(ids, 'Unknown'))
         self.assertTrue(result['overlay_warning'])
+
+    def test_day_follows_the_named_utc_layout_across_different_hazard_series(self):
+        data = parse("""
+            <time-layout><layout-key>unrelated</layout-key>
+                <start-valid-time>2024-01-01T00:00:00Z</start-valid-time>
+            </time-layout>
+            <time-layout><layout-key>wind</layout-key>
+                <start-valid-time>2024-02-28T12:00:00Z</start-valid-time>
+                <start-valid-time>2024-03-01T12:00:00Z</start-valid-time>
+            </time-layout>
+            <time-layout><layout-key>dry</layout-key>
+                <start-valid-time period-name="Thursday">2024-02-29T05:00:00-07:00</start-valid-time>
+            </time-layout>
+            <parameters>
+                <fire-weather type="temperature, wind, and relative humidity" time-layout="wind">
+                    <value>No Areas</value><value>Critical Areas</value>
+                </fire-weather>
+                <fire-weather type="dry thunderstorms" time-layout="dry">
+                    <value>Scattered</value>
+                </fire-weather>
+            </parameters>
+        """)
+        self.assertEqual(model.process_risk(data, 1), ('Unknown', 'Scattered'))
+        self.assertEqual(model.process_risk(data, 0), ('No Areas', 'Unknown'))
+        self.assertEqual(model.process_risk(data, 2), ('Critical Areas', 'Unknown'))
+
+    def test_rank_repeated_intervals_on_the_same_day_without_shifting_tomorrow(self):
+        data = parse("""
+            <time-layout><layout-key>periods</layout-key>
+                <start-valid-time>2025-12-31T23:00:00-05:00</start-valid-time>
+                <start-valid-time>2026-01-01T12:00:00Z</start-valid-time>
+                <start-valid-time>2026-01-02T12:00:00Z</start-valid-time>
+            </time-layout>
+            <parameters>
+                <fire-weather type="dry thunderstorms" time-layout="periods">
+                    <value>Isolated</value><value>Scattered</value><value>No Areas</value>
+                </fire-weather>
+                <fire-weather type="temperature, wind, and relative humidity" time-layout="periods">
+                    <value>Critical Areas</value>
+                </fire-weather>
+            </parameters>
+        """)
+        self.assertEqual(model.process_risk(data, 0), ('Unknown', 'Scattered'))
+        self.assertEqual(model.process_risk(data, 1), ('Unknown', 'No Areas'))
