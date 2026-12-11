@@ -287,29 +287,41 @@ def _hostingTrial(fullpath, BUS_NAME, kwValue):
 	# Add only the trial generator to the compiled circuit. A DSS input may
 	# redirect other files or already contain generators at the selected bus.
 	bus = dss.Bus.Name()
+	# A grounded-wye trial on an ungrounded delta secondary introduces a
+	# return path that is absent from the feeder. Follow the existing loads
+	# when all loads at a three-phase bus use delta connections.
+	connection = 'wye'
+	if len(phases) == 3:
+		loads = dss.Bus.LoadList()
+		for load in loads:
+			dss.Loads.Name(load.partition('.')[2])
+			if not dss.Loads.IsDelta():
+				break
+		else:
+			if loads:
+				connection = 'delta'
 	name = 'omf_hostcap'
 	existing = set(dss.Generators.AllNames())
 	while name in existing:
 		name += '_'
 	# GenMult describes the existing fleet. The added kW must be tested in full,
 	# including on feeders whose scheduled generation is currently zero.
-	runDssCommand(f'new generator.{name} phases={len(phases)} status=fixed', strict=True)
+	# Set the base kV when creating the generator. Changing Generators.kV
+	# afterwards leaves its constant-power voltage thresholds based on the
+	# default 12.47 kV, so a nominal 480 V trial can inject 123% of its kW.
+	# Extend constant power through the study range, including low-voltage buses.
+	runDssCommand(f'new generator.{name} phases={len(phases)} status=fixed '
+		f'conn={connection} kv={kv} kw={float(kwValue)} pf=1 vminpu=0.1 vmaxpu=2', strict=True)
 	dss.Generators.Bus1(bus + ''.join(f'.{node}' for node in phases))
-	dss.Generators.kV(kv)
-	dss.Generators.kW(kwValue)
-	dss.Generators.PF(1.0)
 	dss.Solution.SolveSnap()
 	if not dss.Solution.Converged():
 		raise ValueError(f'OpenDSS power flow did not converge with {kwValue:g} kW at {bus}.')
-	# Calc max voltages.
-	runDssCommand(f'export voltages "{filedir}/volts.csv"', strict=True)
-	volt_df = pd.read_csv(f'{filedir}/volts.csv')
-	# OpenDSS exports one pu column per node position. Some buses lack a phase.
-	phaseColumns = [column for column in volt_df if column.strip().lower() in ('pu1', 'pu2', 'pu3')]
-	v_max_pu_all = volt_df[phaseColumns].max().max()
-	if not np.isfinite(v_max_pu_all):
-		raise ValueError('OpenDSS did not return any usable phase voltages.')
-	volt_violation = bool(v_max_pu_all > ansi_a_max_pu)
+	# Use phase numbers and full precision. The exported pu columns are
+	# rounded and ordered by node position, which can include a neutral.
+	voltages = [pu for phase in (1, 2, 3) for pu in dss.Circuit.AllNodeVmagPUByPhase(phase)]
+	if not voltages or not np.isfinite(voltages).all():
+		raise ValueError('OpenDSS did not return usable phase voltages.')
+	volt_violation = bool(max(voltages) > ansi_a_max_pu)
 	# Calc number of thermal violations.
 	overloads = os.path.join(filedir, 'overloads.csv')
 	runDssCommand(f'export overloads "{overloads}"', strict=True)
