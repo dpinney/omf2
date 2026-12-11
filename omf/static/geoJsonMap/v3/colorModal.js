@@ -430,8 +430,7 @@ class ColorModal { // implements ModalInterface, ObserverInterface
             throw TypeError('"file" argument must be instanceof File.');
         }
         return new Promise(function(resolve, reject) {
-            Papa.parse(file, {
-                dynamicTyping: column => column !== 0,
+            ColorFile.parseCsv(file, {
                 complete: function(results, file) {
                     resolve(results);
                 },
@@ -512,6 +511,15 @@ class ColorFile {
     #colorMaps;
     #filename;
 
+    static parseCsv(input, callbacks = {}) {
+        return Papa.parse(input, {
+            // A final blank row can prevent delimiter detection on short two-column files.
+            skipEmptyLines: true,
+            dynamicTyping: column => column !== 0,
+            ...callbacks
+        });
+    }
+
     /**
      * @param {string} filename - the filename of the CSV
      */
@@ -531,7 +539,7 @@ class ColorFile {
         if (typeof text !== 'string') {
             throw TypeError('The "text" argument must be typeof string.');
         }
-        const results = Papa.parse(text, {dynamicTyping: column => column !== 0});
+        const results = ColorFile.parseCsv(text);
         const headerRow = results.data[0];
         // - i = 1 because the first column contains names, not numeric values
         for (let i = 1; i < headerRow.length; i++) {
