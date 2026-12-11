@@ -14,6 +14,15 @@
 				let id = list[i].id;
 				// Leave a cell blank when the run made no such output, for example wind costs when Wind is No.
 				let data = id in allOutputData ? allOutputData[id] : '';
+				// Older runs added first-year PV to annual averages for wind and diesel.
+				if (id.startsWith("totalElectricityProduced")) {
+					const site = id.slice("totalElectricityProduced".length);
+					const pv = allOutputData["pvAnnualEnergyProduced" + site];
+					if (Number.isFinite(pv)) {
+						data = pv + (allOutputData["windAnnualEnergyProduced" + site] ?? 0)
+							+ (allOutputData["dieselAnnualEnergyProduced" + site] ?? 0);
+					}
+				}
 				if (id.startsWith("paybackYears") && data === null) data = "No payback";
 				if (id.startsWith("irr") && typeof data === "number") data *= 100;
 				if (data === null) data = "N/A";
