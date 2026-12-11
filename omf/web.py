@@ -673,6 +673,7 @@ def _is_storable_username(name):
 
 
 DOC_PATH_ALIASES = {
+	"Other-~-Walkthrough-of-a-Solar-Analysis": "Models-~-solarEngineering",
 	"Models-~-modelSkeleton": "Dev-~-How-to-Create-Your-First-Model-Type",
 	"Models-~-faultAnalysis": "Models-~-voltageDrop",
 	"Models-~-cvrStatic": "Models-~-cvrDynamic",
