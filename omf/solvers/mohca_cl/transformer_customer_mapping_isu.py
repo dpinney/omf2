@@ -202,8 +202,13 @@ def correlation_calculation(V_data, P_data, node_number, resolution_minutes, wei
     - all_set (list): Bi-directional reachability for each customer.
     """
   # Determine daily sample count based on resolution
+    if not 0 < resolution_minutes <= 24 * 60:
+        raise ValueError("Pairing needs a positive sampling interval of at most one day.")
     samples_per_day = int(24 * 60 / resolution_minutes)
     total_days = V_data.shape[0] // samples_per_day
+
+    if total_days < 1:
+        raise ValueError("Pairing requires at least one complete day of voltage changes.")
 
     # Reshape voltage and power matrices for daily blocks
     V_V_daily = np.reshape(V_data[:total_days * samples_per_day], (total_days, samples_per_day, node_number))
@@ -214,7 +219,13 @@ def correlation_calculation(V_data, P_data, node_number, resolution_minutes, wei
     for i in range(total_days):
         daily_corr = pd.DataFrame(V_V_daily[i, :]).corr()
         cor_collect_V_V.append(daily_corr)
-    average_pc_VV = abs(np.array(cor_collect_V_V)).mean(axis=0)
+    # A flat day has no correlation. Average only informative days and
+    # reject meters without comparable variation instead of ranking NaN.
+    daily = np.abs(np.asarray(cor_collect_V_V))
+    pairs = np.isfinite(daily).sum(axis=0)
+    if (pairs == 0).any():
+        raise ValueError("Pairing requires coincident varying voltage changes between meters.")
+    average_pc_VV = np.nansum(daily, axis=0) / pairs
 
     # Power correlation matrix
     cor_collect_P_P = []
@@ -256,9 +267,11 @@ def correlation_calculation(V_data, P_data, node_number, resolution_minutes, wei
     # Calculate Connection
     Index_potential_cust = []
     for selected_num in range(node_number):
-        selected_cust = average_pc[selected_num, :]
-        index_potential_cust = np.argsort(selected_cust)[-3:]
-        Index_potential_cust.append(index_potential_cust)
+        # Both clustering loops remove each seed via its own peer set.
+        # Ties at correlation 1 must never displace that seed.
+        ranked = np.argsort(average_pc[selected_num, :])
+        peers = ranked[ranked != selected_num][-2:]
+        Index_potential_cust.append([selected_num, *peers])
 
     # Calculate Bi-directional Reachability for each customer
     all_set = []
@@ -300,11 +313,15 @@ def generate_connection_results_exact(
         Connection_result_temp, _, _, _, _, _, _ = Connection_adjustment(
             original_set, all_set, node_number, average_pc, Trans_num, coord
         )
+        if len(Connection_result_temp) != Trans_num:
+            continue
         Connection_score_temp = Score_Cal(Connection_result_temp, average_pc)
         Connection_score.append(Connection_score_temp)
         Connection_result.append(Connection_result_temp)
         #  print(f"Iteration {i + 1} completed.")
 
+    if not Connection_score:
+        raise ValueError("No pairing met the requested exact transformer count.")
     Final_result = Connection_result[Connection_score.index(max(Connection_score))]
     sorted_result = sort_customer_clusters(Final_result)
 
@@ -359,10 +376,10 @@ def generate_connection_results_estimate(
         #print(f"Iteration {i + 1} completed. Optimal cluster number: {optimal_cluster_num}")
 
     # Filter and prioritize cluster numbers >= Trans_num
-    filtered_cluster_numbers = [num for num in optimal_cluster_numbers if num > Trans_num]
+    filtered_cluster_numbers = [num for num in optimal_cluster_numbers if num >= Trans_num]
 
     if not filtered_cluster_numbers:
-        raise ValueError("No valid cluster numbers found that are > Trans_num.")
+        raise ValueError("No pairing met the requested minimum transformer count.")
 
     # Count the frequency of each cluster number in the filtered list
     frequency_counter = Counter(filtered_cluster_numbers)
@@ -383,6 +400,13 @@ def generate_connection_results_estimate(
     # print("generate_connection_results_estimate")
     return sorted_result
 
+
+
+def _closest_clusters(correlations):
+    # The diagonal is never a merge candidate, even if all scores are zero.
+    rows, columns = np.triu_indices(len(correlations), k=1)
+    best = np.argmax(correlations[rows, columns])
+    return rows[best], columns[best]
 
 
 def Connection_adjustment_est(original_set, all_set, node_number, average_pc, Trans_num,coord,V):
@@ -458,8 +482,7 @@ def Connection_adjustment_est(original_set, all_set, node_number, average_pc, Tr
     while len(cluster_set)>Trans_num:
         # print("The cluster number now:", len(cluster_set))
 
-        Row    = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[0][0]
-        Column = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[1][0]
+        Row, Column = _closest_clusters(dist_matrix)
 
     
         dist_coord = []
@@ -491,9 +514,8 @@ def Connection_adjustment_est(original_set, all_set, node_number, average_pc, Tr
                     dist_result.append(np.mean(temp_result))
             dist_matrix = np.reshape(np.array(dist_result), (len(cluster_set),len(cluster_set))) 
         else:
-            dist_matrix[Row,Column] = 0
-            new_Row    = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[0][0]
-            new_Column = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[1][0]
+            dist_matrix[Row,Column] = -np.inf
+            new_Row, new_Column = _closest_clusters(dist_matrix)
             delete1 = cluster_set[new_Row]
             delete2 = cluster_set[new_Column]
             merge_set = list(set(delete1 + delete2))
@@ -556,8 +578,8 @@ def Connection_adjustment_est(original_set, all_set, node_number, average_pc, Tr
             for item in cluster:
                 cluster_labels[item] = idx
                 
-        cluster_indices = [item for subset in cluster_set for item in subset]
-        X = V[:, cluster_indices].T
+        # cluster_labels is indexed by meter, independent of group order.
+        X = V.T
         
         if len(set(cluster_labels)) > 1:  # Ensure valid metrics calculation
             silhouette = silhouette_score(X, cluster_labels)
@@ -575,8 +597,11 @@ def Connection_adjustment_est(original_set, all_set, node_number, average_pc, Tr
 
     # -------------------- Select the Optimal Cluster Number --------------------
     # Select the best cluster number based on weighted scores
-    best_cluster_num, optimal_cluster_set = select_best_cluster(saved_cluster_sets)
-    #print(f"Optimal cluster number: {best_cluster_num}")
+    if saved_cluster_sets:
+        _, optimal_cluster_set = select_best_cluster(saved_cluster_sets)
+    else:
+        # No merges were needed or the only result is a single group.
+        optimal_cluster_set = cluster_set
 
     # -------------------------------------------------------------------------
 
@@ -596,11 +621,15 @@ def normalize_metrics(saved_cluster_sets):
     min_dbi, max_dbi = min(dbis), max(dbis)
     min_ch, max_ch = min(chs), max(chs)
 
+    def normalize(value, low, high):
+        # A constant metric gives every candidate the same score.
+        return (value - low) / (high - low) if high > low else 0.
+
     normalized_scores = {}
     for k, metrics in saved_cluster_sets.items():
-        normalized_silhouette = (metrics["silhouette"] - min_silhouette) / (max_silhouette - min_silhouette)
-        normalized_dbi = 1 - (metrics["davies_bouldin"] - min_dbi) / (max_dbi - min_dbi)
-        normalized_ch = (metrics["calinski_harabasz"] - min_ch) / (max_ch - min_ch)
+        normalized_silhouette = normalize(metrics["silhouette"], min_silhouette, max_silhouette)
+        normalized_dbi = 1 - normalize(metrics["davies_bouldin"], min_dbi, max_dbi)
+        normalized_ch = normalize(metrics["calinski_harabasz"], min_ch, max_ch)
 
         normalized_scores[k] = {
             "normalized_silhouette": normalized_silhouette,
@@ -700,8 +729,7 @@ def Connection_adjustment(original_set, all_set, node_number, average_pc, Trans_
     while len(cluster_set)>Trans_num:
         #  print(len(cluster_set))
 
-        Row    = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[0][0]
-        Column = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[1][0]
+        Row, Column = _closest_clusters(dist_matrix)
 
     
         dist_coord = []
@@ -732,9 +760,8 @@ def Connection_adjustment(original_set, all_set, node_number, average_pc, Trans_
                     dist_result.append(np.mean(temp_result))
             dist_matrix = np.reshape(np.array(dist_result), (len(cluster_set),len(cluster_set))) 
         else:
-            dist_matrix[Row,Column] = 0
-            new_Row    = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[0][0]
-            new_Column = np.where(np.triu(dist_matrix, 1) == np.max(np.triu(dist_matrix, 1)))[1][0]
+            dist_matrix[Row,Column] = -np.inf
+            new_Row, new_Column = _closest_clusters(dist_matrix)
             delete1 = cluster_set[new_Row]
             delete2 = cluster_set[new_Column]
             merge_set = list(set(delete1 + delete2))
@@ -896,6 +923,8 @@ def get_groupings(
         input_meter_data_fp, num_buses=None)
     bus_names = [bus_name_mapping[b] for b in bus]
     node_number = len(bus_names)
+    if minimum_xfmr_n is not None and not 1 <= minimum_xfmr_n <= node_number:
+        raise ValueError("Transformer count must be between one and the number of meters.")
 
     # make distance matrix from bus coords
     if bus_coords_fp is None:
@@ -952,7 +981,7 @@ def get_groupings(
     else:
         #print('performing estimate')
         if minimum_xfmr_n is None:
-            minimum_xfmr_n = int(node_number / 4)
+            minimum_xfmr_n = max(1, int(node_number / 4))
         sorted_result = generate_connection_results_estimate(
             node_number,
             minimum_xfmr_n,

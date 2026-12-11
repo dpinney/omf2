@@ -49,3 +49,49 @@ class MeterGroupingTests(unittest.TestCase):
         power, *_ = pairing.transform_input_to_matrices(self.meter, 1)
         # As with hourly data, drop Jan 1 and Feb 29 before correlation.
         self.assertEqual(power.shape, ((31 + 29 + 31 + 30 - 2) * 48, 1))
+
+    def test_ties_keep_each_meter_in_its_own_candidate_list(self):
+        # The grouping loops consume the first remaining meter via this
+        # list. Omitting it can prevent the loops from making progress.
+        deltas = np.tile(np.arange(48)[:, None], (1, 5))
+        _, groups = pairing.correlation_calculation(deltas, deltas, 5, 60)
+        for meter, peers in enumerate(groups):
+            self.assertIn(meter, peers)
+            self.assertLessEqual(len(peers), 3)
+
+    def test_cluster_metrics_use_the_same_order_as_meter_labels(self):
+        # Merge meters 1 and 3, which are the only highly correlated pair.
+        correlations = np.eye(4)
+        correlations[1, 3] = correlations[3, 1] = .95
+        values = np.array([[0., 1., 2., 1.01], [0., 1., 2., 1.02]])
+        with patch.object(pairing, 'silhouette_score', wraps=pairing.silhouette_score) as score:
+            pairing.Connection_adjustment_est([0, 1, 2, 3], [[i] for i in range(4)], 4,
+                                              correlations, 3, None, values)
+        readings, labels = score.call_args.args
+        np.testing.assert_array_equal(readings[labels == labels[1]], values[:, [1, 3]].T)
+
+    def test_a_constant_metric_does_not_mask_other_scores(self):
+        groups = {
+            2: dict(silhouette=0., davies_bouldin=1., calinski_harabasz=1., cluster_set='a'),
+            3: dict(silhouette=0., davies_bouldin=.5, calinski_harabasz=2., cluster_set='b')}
+        self.assertEqual(pairing.select_best_cluster(groups), (3, 'b'))
+
+    def test_flat_day_is_skipped_and_missing_variation_is_reported(self):
+        deltas = np.tile(np.arange(48)[:, None], (1, 3))
+        deltas[:24, 1] = 0
+        correlations, _ = pairing.correlation_calculation(deltas, deltas, 3, 60)
+        np.testing.assert_allclose(correlations, np.ones((3, 3)))
+        deltas[:, 1] = 0
+        with self.assertRaisesRegex(ValueError, 'varying'):
+            pairing.correlation_calculation(deltas, deltas, 3, 60)
+
+    def test_requested_minimum_can_be_met_without_merging(self):
+        clusters = pairing.generate_connection_results_estimate(
+            3, 3, [[0], [1], [2]], np.eye(3), None, np.ones((3, 3)), num_iterations=1)
+        self.assertEqual(clusters, [[1], [2], [3]])
+
+    def test_uncorrelated_groups_merge_with_a_distinct_neighbor(self):
+        clusters = pairing.generate_connection_results_exact(
+            3, 2, [[0], [1], [2]], np.eye(3), np.zeros((3, 3)), num_iterations=1)
+        self.assertEqual(len(clusters), 2)
+        self.assertEqual(sorted(sum(clusters, [])), [1, 2, 3])
