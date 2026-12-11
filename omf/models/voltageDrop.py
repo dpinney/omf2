@@ -50,7 +50,7 @@ def work(modelDir, inputDict):
 		scaleMin = opt("scaleMin"),
 		scaleMax = opt("scaleMax"),
 		faultLoc = inputDict.get("faultLoc") if opt("faultType") else None,
-		rezSqIn = int(inputDict["rezSqIn"]))
+		rezSqIn = int(inputDict.get("rezSqIn") or 400))
 	(volts, bases, currents, ratings, states), outData["notes"] = solveOpenDss(omd, modelDir, display["faultLoc"], opt("faultType"))
 	chart = drawMap(_mapTree(omd), volts, bases, currents, ratings, states, **display)
 	chart.savefig(pJoin(modelDir,"output.png"))
@@ -84,9 +84,9 @@ def _gridlabNames(tree):
 	return objects
 
 
-def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after=None):
+def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after=None, sourceImpedance=None):
 	''' Solve the feeder in omd, a loaded .omd file, with OpenDSS, writing the circuit to circuit.dss in workDir. A GridLAB-D feeder is
-	converted first, with the snapshot values gldToDss.gldTreeToDss takes, and keeps GridLAB-D's per-unit bases and continuous ratings. With
+	converted first, with the snapshot values and optional sourceImpedance gldToDss.gldTreeToDss takes, and keeps GridLAB-D's per-unit bases and continuous ratings. With
 	faultType, a GridLAB-D feeder's protective devices first respond to that fault on the link named faultLoc, as _fault says, and the circuit
 	they leave is solved. after(busOf, elements), when given, runs once the circuit has solved and before its results are read, with the OpenDSS
 	bus of each node and the OpenDSS elements of each link, by name; it can run OpenDSS commands, a new solve among them. Return (volts, bases,
@@ -130,7 +130,7 @@ def solveOpenDss(omd, workDir, faultLoc=None, faultType=None, values=None, after
 		circuit = solved
 		with warnings.catch_warnings(record=True) as caught:
 			warnings.simplefilter('always')
-			busOf = gldToDss.gldTreeToDss(circuit, dssPath, values, linkElements=elements)
+			busOf = gldToDss.gldTreeToDss(circuit, dssPath, values, linkElements=elements, sourceImpedance=sourceImpedance)
 		notes += ['Converting the feeder to OpenDSS: ' + str(w.message) for w in caught if issubclass(w.category, UserWarning)]
 	else:
 		dssConvert.treeToDss([ob for ob in dssConvert.evilGldTreeToDssTree(tree) if str(ob.get('!CMD')).lower() not in ('export', 'show', 'plot')], dssPath)

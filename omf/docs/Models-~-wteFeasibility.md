@@ -134,7 +134,7 @@ Example file `omf/static/testFiles/wteFeasibility/example_TODrate66a13566e90ecdb
  ...}
 ```
 
-The example was built from a Colorado utility's time-of-day rate in the U.S. Utility Rate Database ([https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2](https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2)). Instructions for building such a file with the REopt tool are at [https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates](https://github.com/NREL/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates).
+The example was built from a Colorado utility's time-of-day rate in the U.S. Utility Rate Database ([https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2](https://apps.openei.org/USURDB/rate/view/66a13566e90ecdb7d40581d2)). Instructions for building such a file with the REopt tool are at [https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates](https://github.com/NatLabRockies/REopt-Analysis-Scripts/wiki/5.-Custom-Electric-Rates).
 
 ### Outputs
 

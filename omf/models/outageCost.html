@@ -6,7 +6,7 @@
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData, graphLayout) {
-			const figure = JSON.parse(graphData)
+			const figure = parsePlotlyFigure(graphData)
 			const traces = figure && (figure.data || figure)
 			if (!traces || !traces.length) {
 				document.getElementById(graphTitle).textContent = "No outages to plot."
@@ -174,8 +174,8 @@
 			</div>
 			<div class="shortInput">
 				<label class="tooltip">Duration Distribution Generator<span class="classic">If time data is provided by the user and random faults are generated, this input dictates the method by which the new duration data will be generated.</span></label>
-				<select id="test" name="test" value="{{allInputDataDict.test}}" />
-					<option value="0" {{ 'selected' if allInputDataDict.test == 'chi_square' }}>Input Durations</option>
+				<select id="test" name="test">
+					<option value="0" {{ 'selected' if allInputDataDict.test == '0' }}>Input Durations</option>
 					<option value="chi_square" {{ 'selected' if allInputDataDict.test == 'chi_square' }}>Chi-Squared Test</option>
 					<option value="p_value" {{ 'selected' if allInputDataDict.test == 'p_value' }}>Kolmogorov-Smirnov Test</option>
 					<option value="dependent" {{ 'selected' if allInputDataDict.test == 'dependent' }}>Dependent Normal Distributions</option>
@@ -216,10 +216,14 @@
 		</div>
 		<p class="reportTitle">Outage Timeline for Randomly Generated Faults</p>
 		<div id="timeline1" class="tightContent">
+			{% if allOutputDataDict.get('generationNote') %}
+			<p>{{ allOutputDataDict['generationNote'] | e }}</p>
+			{% else %}
 			<div id="timeline1Chart" style="width:1000px"></div>
 			<script type="text/javascript">
 				plotGraph("timeline1Chart", allOutputData["timeline1Data"], allOutputData["timeline1Layout"])
 			</script>
+			{% endif %}
 		</div>
 		<!-- Leaflet map directly inline with model-->
 		<div id="mapInsert"></div>

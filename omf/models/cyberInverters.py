@@ -46,6 +46,8 @@ def work(model_dir, input_dict):
         raise ValueError()
     # - We read the user's uploaded load_solar_data.csv to determine its length
     df = pd.read_csv(Path(model_dir) / input_dict['loadSolarDataFileName'])
+    if start >= len(df):
+        raise ValueError('The simulation entry point must be before the end of the time-series data.')
     if start + duration > len(df):
         duration = len(df) - start
     run_pycigar(model_dir, input_dict, start, duration, df)
@@ -349,6 +351,25 @@ def new(model_dir):
     except:
         return False
     return neometamodel_was_created
+
+
+def _tests():
+    """Clip the simulation and chart windows together without requiring PyCIGAR."""
+    from unittest import TestCase
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / modelName
+        new(folder)
+        inputs = json.loads((folder / 'allInputData.json').read_text())
+        data = folder / inputs['loadSolarDataFileName']
+        data.write_text('load\n' + '1\n' * 53)
+        with patch(f'{__name__}.run_pycigar') as run, patch(f'{__name__}.format_output') as report:
+            work(folder, inputs)
+            assert run.call_args.args[2:4] == (50, 3)
+            report.assert_called_once_with(folder, inputs, 50, 3)
+            with TestCase().assertRaisesRegex(ValueError, 'entry point'):
+                work(folder, dict(inputs, start='53'))
+            run.assert_called_once()
 
 
 @neoMetaModel_test_setup

@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -136,6 +137,29 @@ class BackgroundJobTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
 
+    def test_folder_downloads_are_independent_and_keep_the_users_zip(self):
+        url = '/downloadModelData/owner/tx/results'
+        (self.model / 'results.zip').write_bytes(b'user file')
+        folder = self.model / 'results'
+        (folder / 'empty').mkdir(parents=True)
+        data = folder / 'output.csv'
+        data.write_bytes(b'first')
+        if os.name != 'nt':
+            (folder / 'link').symlink_to(self.model / 'results.zip')
+        before = set(self.model.iterdir())
+        with self.client.get(url) as first:
+            data.write_bytes(b'second')
+            with self.client.get(url) as second:
+                for response, expected in [(first, b'first'), (second, b'second')]:
+                    self.assertEqual(response.mimetype, 'application/zip')
+                    self.assertEqual(len(response.data), response.content_length)
+                    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                        self.assertEqual(set(archive.namelist()), {'empty/', 'output.csv'})
+                        self.assertEqual(archive.read('output.csv'), expected)
+        self.assertEqual(set(self.model.iterdir()), before)
+        with self.client.get(url + '.zip') as original:
+            self.assertEqual(original.data, b'user file')
+
     def test_weather_file_failure_ends_polling_and_reports_the_error(self):
         (self.model / 'f.omd').write_text('{"tree": {}, "attachments": {}}')
         with patch.object(web.weather, 'zipCodeToClimateName', side_effect=FileNotFoundError(2, 'Missing station')):
@@ -212,17 +236,29 @@ class BackgroundJobTests(unittest.TestCase):
             worker.assert_not_called()
         self.assertEqual(result.read_text(), 'original')
 
-    def test_resubmission_cannot_overwrite_inputs_of_a_running_model(self):
-        (self.model / 'PPID.txt').write_text('123')
-        inputs = self.model / 'allInputData.json'
-        before = inputs.read_bytes()
-        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'):
-            response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
-                'modelType': 'transmission', '_omfDeleteFile': 'case9.omt'})
-            self.assertEqual(response.status_code, 409)
+    def test_reruns_and_text_saves_leave_running_models_and_solvers_alone(self):
+        (self.model / 'case.dss').write_text('original')
+        (self.model / 'error.txt').write_text('diagnostic')
+        (self.model / 'APID.txt').write_text('12345')
+        def snapshot():
+            return {path.name: path.read_bytes() for path in self.model.iterdir()}
+        with patch.object(web.models.transmission, 'run') as start, patch.object(web.time, 'sleep'), \
+                patch.object(web.os, 'kill') as kill:
+            for marker in ('PPID.txt', 'PID.txt'):
+                with self.subTest(marker=marker):
+                    path = self.model / marker
+                    path.write_text('123')
+                    before = snapshot()
+                    response = self.post('/runModel/', {'user': 'owner', 'modelName': 'tx',
+                        'modelType': 'transmission', '_omfDeleteFile': 'case.dss',
+                        'new.csv': (io.BytesIO(b'data'), 'new.csv')})
+                    self.assertEqual(response.status_code, 409)
+                    response = self.post('/saveFile/owner/tx/case.dss', {'fileContents': 'edit'})
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(snapshot(), before)
+                path.unlink()
             start.assert_not_called()
-        self.assertEqual(inputs.read_bytes(), before)
-        self.assertEqual((self.model / 'case9.omt').read_bytes(), self.original)
+            kill.assert_not_called()
 
     def test_file_copy_cannot_overwrite_model_metadata_or_circuit_data(self):
         inputs = self.model / 'allInputData.json'

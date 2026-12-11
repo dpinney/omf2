@@ -1579,10 +1579,23 @@ def new(modelDir, **inputs):
 		'monthlyDemandChargesDataFileName': 'derUtilityCost/example_utility_monthly_demand_charges.csv',
 		'residentialRateStructureDataFileName': 'derUtilityCost/example_residential_tariff.json'})
 
+def _tests():
+	"""Check the value of a discharge that shifts later usage below a tier boundary."""
+	tiers = [[{'rate': .10, 'max': 10}, {'rate': .30}]] * 3
+	months = [(0, 2), (2, 3)]
+	baseline = np.array([9., 6., 9.])
+	adjusted = np.array([6., 6., 9.])
+	baseCost = baseline * _energy_rates(tiers, baseline, months)
+	newCost = adjusted * _energy_rates(tiers, adjusted, months)
+	savings = (baseline - adjusted) * _avoided_energy_rates(tiers, baseline, adjusted, months)
+	np.testing.assert_allclose(baseCost, [.90, 1.60, .90])
+	np.testing.assert_allclose(savings, [.90, 0, 0])
+	np.testing.assert_allclose(savings.sum(), baseCost.sum() - newCost.sum())
+
 @neoMetaModel_test_setup
 def _debugging():
 	''' Run the default utility perspective, then the member example that the retired derConsumer model ran by default.
-	Not a _tests() function, so that the suite runs only one long REopt test. '''
+	Keep the live REopt simulations separate from the offline billing test. '''
 	member = {'perspective': 'member', 'fileName': 'example_load_consumer_10kW.csv', 'existing_gen_kw': '5', 'fuel_avail': '1000', 'fuel_cost': '3.80'}
 	for suffix, inputs in [('', {}), (' Member', member)]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)

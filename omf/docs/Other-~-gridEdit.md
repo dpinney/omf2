@@ -79,7 +79,7 @@ Besides **Search objects...**, **Add new objects** and **Download data...**, the
     - **Locations**: **Randomize** gives every object random coordinates; **Force layout** lays the circuit out again, with a scale factor from 0.001 (street density) to 1 (state density); **Translate** moves the circuit's center to a new latitude and longitude, shifts it right and up by a number of meters, and rotates it counterclockwise by a number of degrees.
     - **Electrical properties**:
         - **Modify conductor length and cable size** sets the length of each overhead, underground and triplex line, and the size of its conductors, to random values of up to twice the original, then recomputes the conductors' resistance, so line impedances change.
-        - **Smooth AMI Loadshapes** keeps only the on-the-hour readings of the `subScadaCalibrated1.player` attachment, a substation load player that some calibrated feeders have. On a feeder without such readings, anonymization fails; see [Known problems](#known-problems).
+        - **Smooth AMI Loadshapes** replaces evenly spaced readings in each AMI or substation SCADA player with their hourly averages. It averages real and reactive power separately and keeps repeated hours with different time zones distinct. The feeder needs at least one such player with valid readings. If a player cannot be read, the feeder stays unchanged.
         - **Shuffle loads and generators** swaps the parents of about the given percentage of houses and of ZIP loads, and the `from` ends of triplex lines, among objects of the same type. It moves no `load` objects or generators, so a feeder without houses, ZIP loads or triplex lines does not change.
         - **Add Noise** applies **Modify conductor length and cable size**, then changes each object's `latitude` and `longitude`, and any `climate` or `ambient_temperature` value, by a random amount of up to the given percentage of the value. Even 1% moves objects tens of kilometers.
 - **Attachments...** shows each file stored with the feeder, such as `schedules.glm`, weather files, players and color files, in a box you can edit. **Save** applies your edits, which **File > Save** then stores; **Reset to last save** puts back the text as it was at the last **Save**.
@@ -147,7 +147,3 @@ timestamp,power
 01/01/2011 01:00:00,2409.12
 01/01/2011 02:00:00,2397.6
 ```
-
-## Known problems
-
-- **Anonymization** fails with "The anonymization process failed" when **Smooth AMI Loadshapes** is checked, unless the feeder has a `subScadaCalibrated1.player` attachment with readings on the hour. None of the chosen options are then applied.

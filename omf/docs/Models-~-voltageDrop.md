@@ -37,7 +37,7 @@ The public feeder **Olin Barre Fault** (`omf/static/publicFeeders/Olin Barre Fau
 | Color Map (`customColormap`) | Viridis | Viridis or Gray, Red, Blue | Both use the displayed values. Gray, Red, Blue defaults to 0–1.25 for per-unit voltage and 0–150 V on a 120 V base. |
 | Color Scale Min (Optional) (`scaleMin`) | None | same units as the node coloring, or the word None | Lower end of the node color scale (line colors are always scaled automatically). Leave blank or enter None for automatic scaling. |
 | Color Scale Max (Optional) (`scaleMax`) | None | same units as the node coloring, or the word None | Upper end of the node color scale. Leave blank or enter None for automatic scaling. If both limits are set, Max must exceed Min. |
-| Image Resolution (sq. in.) (`rezSqIn`) | 225 | square inches, integer up to 9999 | Size of the output image. The figure is the whole-number part of sqrt(value) inches on each side; at matplotlib's default 100 dots per inch, 225 gives a 15 x 15 inch, 1500 x 1500 pixel image. Larger values help with large feeders and labels. |
+| Image Resolution (sq. in.) (`rezSqIn`) | 225 | square inches, integer up to 9999 | New studies start at 225 (15 × 15 inches). Saved studies with a missing or blank value use 400 (20 × 20 inches). Larger images make labels easier to read on large feeders. |
 
 **Fault**
 

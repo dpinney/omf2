@@ -156,7 +156,7 @@ The generated faults are drawn on the map and on their own timeline as set by Da
   - With Data to be Graphed `1`, generated faults are not shown anywhere.
   - Their indices are only printed to the server log.
   - The Lattice Method uses straight segments and Euclidean distance in longitude and latitude. If no line of the projected type has a matching outage, the generated meter list is empty.
-  - The Lattice Method requires a component type present in both the feeder and the outage file. All Components includes each such line type.
+  - The Lattice Method uses line types present in both the feeder and the outage file. Choose **All Components** to include every matching type. If no selected type matches, the model skips fault generation and explains why in place of the generated timeline. The recorded outage metrics and timeline remain available.
 - The map needs internet access to load Leaflet from unpkg.com and tiles from OpenStreetMap.
 
 ## Related Models

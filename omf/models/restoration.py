@@ -2143,6 +2143,11 @@ def work(modelDir, inputDict):
 
 	# Output a .dss file, which will be needed for ONM.
 	niceDss = evilGldTreeToDssTree(tree)
+	# Some older maps add a bus marker for an energy meter's monitored element.
+	# A qualified name such as transformer.sub_xfmr is not a bus in OpenDSS.
+	meterElements = {ob['parent'].lower() for ob in tree.values()
+		if ob.get('object') == 'energymeter' and '.' in ob.get('parent', '')}
+	niceDss = [row for row in niceDss if not (row['!CMD'] == 'setbusxy' and row['bus'].lower() in meterElements)]
 	treeToDss(niceDss, pJoin(modelDir,'circuit.dss'))
 	simplifyFeeder(pJoin(modelDir,'circuit.dss'),pJoin(modelDir,'circuit_simplified.dss'), maxBessCharge=False)
 
@@ -2337,14 +2342,25 @@ def new(modelDir, files=None, **inputs):
 		return False
 	return creationCode
 
-def _debugging():
-	''' Run the default model, then the example that the retired microgridControl model ran by default: its feeder, settings
-	file and saved ONM output, customers made from the feeder, no LCI, and the Utility Outage Cost table. runAllTests does not
-	run it: a run needs the opendsscmd binary and PowerModelsONM, which a run tries to install. '''
-	microgridControl = {'feederName1': 'iowa240_dwp_22.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
+def _replayInputs():
+	"""Example from the retired microgridControl model, with saved ONM settings and results."""
+	return {'feederName1': 'iowa240_dwp_22.dss', 'customerFileName': '', 'useLci': 'No', 'utilityOutageCost': 'Yes',
 		'genSettings': 'False', 'settingsFileName': 'iowa240_dwp_22.settings.json', 'useCache': 'True', 'outputFileName': 'iowa240_dwp_22.output.json',
 		'files': {'customerDataFileName': '', 'settingsDataFileName': 'iowa240_dwp_22.settings.json', 'outputDataFileName': 'iowa240_dwp_22.output.json'}}
-	for suffix, inputs in [('', {}), (' microgridControl', microgridControl)]:
+
+def _tests():
+	"""Simplify the Iowa feeder and replay a day of results without installing Julia or ONM."""
+	with tempfile.TemporaryDirectory() as tmp:
+		modelDir = pJoin(tmp, modelName)
+		new(modelDir, **_replayInputs())
+		with open(pJoin(modelDir, 'allInputData.json')) as f:
+			result = work(modelDir, json.load(f))
+		assert (result['startTime'], result['endTime'], result['stepSize']) == (1, 24, 1)
+		assert '$3,153.20' in result['utilityOutageHtml'], 'Lost sales plus 24 hours of labor and hardware'
+
+def _debugging():
+	"""Run the live model with PowerModelsONM, then the cached example."""
+	for suffix, inputs in [('', {}), (' microgridControl', _replayInputs())]:
 		modelLoc = pJoin(__neoMetaModel__._omfDir,'data','Model','admin','Automated Testing of ' + modelName + suffix)
 		# Blow away old test results if necessary.
 		shutil.rmtree(modelLoc, ignore_errors=True)

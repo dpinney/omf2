@@ -92,8 +92,33 @@ def glmToOmd(glmPath, omdPath, attachFilePaths=[]):
 		json.dump(omd, outFile, indent=4)
 
 
-def writeAttachments(directory, attachments):
+AMI_PLAYER_FILE = re.compile(r'player_[^/\\]+_[ABCS]\.csv(?:\.player)?')
+
+
+def resolveAmiAttachments(tree, attachments):
+	"""Return a copy matching older AMI attachments to their players' CSV filenames."""
+	resolved = dict(attachments or {})
+	legacy = [key for key in resolved if key.endswith('.player') and AMI_PLAYER_FILE.fullmatch(key)]
+	if not legacy:
+		return resolved
+	files = {obj.get('file') for obj in tree.values() if obj.get('object') == 'player'}
+	for key in legacy:
+		# Older imports inserted '+' even for a signed var and appended
+		# .player to the attachment key but not the player's file property.
+		if isinstance(resolved[key], str):
+			resolved[key] = resolved[key].replace('+-', '-').replace('++', '+')
+		filename = key.removesuffix('.player')
+		if filename in files and filename not in resolved:
+			resolved[filename] = resolved[key]
+			if key not in files:
+				del resolved[key]
+	return resolved
+
+
+def writeAttachments(directory, attachments, tree=None):
 	"""Write simulator text files. Saved map layers are structured data inside the OMD."""
+	if tree is not None:
+		attachments = resolveAmiAttachments(tree, attachments)
 	root = Path(directory).resolve()
 	paths = {}
 	for name in attachments or ():
@@ -114,7 +139,7 @@ def omdToGlm(omdPath, outDir):
 	with open(omdPath) as f:
 		omd = json.load(f)
 	# Write attachments and glm.
-	writeAttachments(outDir, omd.get('attachments'))
+	writeAttachments(outDir, omd.get('attachments'), omd['tree'])
 	# Write the glm.
 	glmString = sortedWrite(omd['tree'])
 	glmName = os.path.basename(omdPath)[0:-4] + '.glm'
@@ -610,6 +635,8 @@ def _parseTokenList(tokenList):
 		# Pop, then keep going until we have a full token (i.e. 'object house', not just 'object')
 		fullToken = []
 		while fullToken == [] or fullToken[-1] not in ['{',';','}']:
+			if not tokens:
+				raise ValueError(f'Incomplete GLM statement starting with {fullToken[0]!r}.')
 			fullToken.append(tokens.popleft())
 		# Work with what we've collected.
 		if fullToken[-1] == ';':
@@ -629,9 +656,17 @@ def _parseTokenList(tokenList):
 			except:
 				pass
 		elif fullToken[0] == 'schedule':
-			# Special code for those ugly schedule objects:
-			while fullToken[-1] not in ['}']:
-				fullToken.append(tokens.popleft())
+			# A schedule can group its seasonal and weekday rules in inner blocks.
+			depth = 1
+			while depth:
+				if not tokens:
+					raise ValueError(f'Unclosed GLM schedule {fullToken[1]!r}.')
+				token = tokens.popleft()
+				fullToken.append(token)
+				if token == '{':
+					depth += 1
+				elif token == '}':
+					depth -= 1
 			tree[guid] = {'object':'schedule','name':fullToken[1], 'cron':' '.join(fullToken[3:-1])}
 			guid += 1
 		elif fullToken[0] == 'class':

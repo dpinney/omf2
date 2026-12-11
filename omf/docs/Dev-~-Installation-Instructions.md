@@ -6,7 +6,7 @@ Install OMF from GitHub in a Python environment with Git available. CI uses Pyth
 python -m pip install 'git+https://github.com/nreca-bts/omf'
 ```
 
-The admin's OMF Stats page needs the optional `geoip` extra for its visitor map and country chart: `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`.
+For the admin's visitor map and country chart, install the optional GeoIP support with `python -m pip install 'omf[geoip] @ git+https://github.com/nreca-bts/omf'`. Set `OMF_GEOIP_DATABASE` in the server environment to the absolute path of a current MaxMind GeoLite2 City or GeoIP2 City `.mmdb` file. Restart the server after changing this setting. To refresh the data, replace the local file and click **Regenerate Stats**. OMF looks up addresses locally and displays the database date on the country chart. With no path set, it uses the bundled 2018 data. If the configured database cannot be read, the other charts still work and the visitor map stays empty.
 
 Check the installed model and OpenDSS on Linux, macOS, or Windows.
 

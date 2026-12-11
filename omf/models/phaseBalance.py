@@ -121,7 +121,7 @@ def work(modelDir, ind):
 	with open(pJoin(modelDir, selected)) as f:
 		inputFeeder = json.load(f)
 	tree_base = inputFeeder['tree']
-	feeder.writeAttachments(modelDir, inputFeeder.get('attachments'))
+	feeder.writeAttachments(modelDir, inputFeeder.get('attachments'), tree_base)
 
 	with open(pJoin(modelDir, 'input.glm'), 'w') as f:
 		treeString = feeder.sortedWrite(tree_base)

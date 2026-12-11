@@ -40,6 +40,19 @@ ABC,2021-01-01 00:20,123"""
         self.assertEqual(len(ordinary['rawData']), 8760)
         self.assertEqual(ordinary['rawData'][-1], 11)
 
+    def test_uscrn_feeder_csv_uses_requested_year_for_partial_records(self):
+        # Stop just after Feb 28 so the record count cannot identify a leap year.
+        hours = 59 * 24 + 1
+        hourly = [[10, 0.5, 20, 10, 30]] * hours
+        wind = [[2]] * (hours * 12)
+        fields = [weather.USCRNDataType(i, -1) for i in range(5)]
+        for year, expected in [(2019, '3:1:0:0:0'), (2020, '2:29:0:0:0')]:
+            with self.subTest(year=year), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(weather, '_get_USCRN_data', side_effect=[hourly, wind]):
+                path = Path(folder) / 'weather.csv'
+                weather._write_USCRN_csv(path, year, 'station', fields, [fields[0]])
+                self.assertEqual(path.read_text().splitlines()[-1].split(',')[0], expected)
+
     def test_uscrn_interpolation_uses_each_instruments_valid_range(self):
         rows = [[-1, 50], [10, -1], [20, 10], [-1, 30], [40, -1]]
         fields = [weather.USCRNDataType(i, -1) for i in (0, 1)]

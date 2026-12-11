@@ -5,6 +5,20 @@ To run all the tests in the project, ```python /omf/omf/runAllTests.py```
 
 We run all tests on Linux, and smoke tests on Windows, on every push to master and every pull request using GitHub Actions. The macOS smoke tests run only when someone starts the workflow by hand (Actions, OMF Tests, Run workflow). Only the Linux tests can fail the OMF test summary check; Windows and macOS problems show as warnings. **If the build breaks, the code must be fixed or the changes rolled back within 24 hours**.
 
+## Upgrading Plotly.js
+
+Ten model pages load the local `plotly-1.50.1.min.js` bundle. Keep `plotlyJson` writing ordinary arrays so a rollback can still read new runs. For saved figures, `parsePlotlyFigure` in `omf.js` decodes Plotly.py 6+ binary x/y vectors in memory. Leave `allOutputData.json` unchanged.
+
+| Model pages | What to compare before switching bundles |
+|---|---|
+| `hostingCapacity`, `hostingExpansion` | Check full figures for histogram counts, grouped bars, bus order, line overlays and hover units. |
+| `smartSwitching`, `outageCost` | Check both distribution subplots, stacked outage timelines, empty results and older trace lists with a separate layout. |
+| `restoration` | Test full figures and separate traces and layouts, including each microgrid's generation stack, outage incidence and histograms. |
+| `anomalyDetector` | Check the bar heights and outlier markers from trace lists without a layout. |
+| `derUtilityCost`, `wteFeasibility`, `microgridDesign`, `solarDisagg` | Pair each trace list with its layout. Check timestamps, stacked generation, secondary axes and optional scenario or meter plots. |
+
+Test a pinned local candidate alongside 1.50.1 using saved and fresh outputs. In Chromium, 4.1.1 dropped plain string chart and axis titles that 1.50.1 displayed. Both versions displayed `{text: "Power (kW)"}`. Normalize legacy titles on read before switching. Run `python -m unittest tests.test_plotly_json` and `node --test tests/plotlyFigure.test.cjs`, then compare rendered values, labels and print views offline on all ten pages. Switch the script paths together and retain the old bundle for rollback.
+
 ## Coding Style Guide
 
 1. Spaces or tabs? Tabs.

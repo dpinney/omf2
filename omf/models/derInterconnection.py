@@ -28,6 +28,31 @@ tooltip = ('The derInterconnection model runs the key modelling and analysis ste
 # GridLAB-D's regulator Control settings, which a feeder can also write as numbers.
 _CONTROLS = {'1': 'MANUAL', '2': 'OUTPUT_VOLTAGE', '3': 'REMOTE_NODE', '4': 'LINE_DROP_COMP'}
 
+def _sourceImpedance(inputs):
+	"""Use the existing stiff source unless the study supplies both sequence impedances."""
+	fields = [str(inputs.get('source' + key, '')).strip() for key in ('R1', 'X1', 'R0', 'X0')]
+	if not any(fields):
+		return None
+	try:
+		values = tuple(map(float, fields))
+	except ValueError:
+		raise ValueError('Enter all four source impedances (R1, X1, R0, X0) in ohms or leave all four blank.') from None
+	if not all(math.isfinite(x) and x >= 0 for x in values) or not any(values[:2]) or not any(values[2:]):
+		raise ValueError('Source R and X must be finite and nonnegative, with nonzero positive and zero sequence impedances.')
+	return values
+
+def _checkGridConnection(tree, breaker, meter):
+	"""The grid-following inverter needs a live source on each studied phase."""
+	buses, _ = voltageDrop._topology(tree)
+	live = voltageDrop._livePhases(tree)
+	for node, phases in [(breaker['to'], gldToDss._phases(breaker)), (meter.get('name'), gldToDss._phases(meter))]:
+		if not phases or node not in buses:
+			raise ValueError('The breaker and the DER inverter must each connect to a feeder node with phases.')
+		missing = set(phases) - live.get(buses[node], set())
+		if missing:
+			raise ValueError(f"Node {node} has no closed path to the grid on phase(s) {''.join(sorted(missing))}. "
+				'Check the switches and fuses. This study cannot energize an island with a grid-following inverter.')
+
 def _minimumLoadValues(tree):
 	"""Scale the snapshot's load components at each customer by one common factor."""
 	values = {}
@@ -108,6 +133,10 @@ def work(modelDir, inputDict):
 	if not phases or 'S' in tree[addedBreakKey].get('phases', '').upper():
 		raise Exception(f'The model faults phases A, B and C at the POI, so the breaker {inputDict["newGenerationBreaker"]} must have at least '
 			'one of them, and must not be on a split-phase (triplex) circuit.')
+	_checkGridConnection(tree, tree[addedBreakKey], tree.get(nameToIndex.get(tree[addedDerInverterKey].get('parent')), {}))
+	sourceImpedance = _sourceImpedance(inputDict)
+	outData['sourceImpedance'] = sourceImpedance
+	outData['fixedTaps'] = True
 
 	# set solar generation to provided insolation value
 	insolation = float(inputDict['newGenerationInsolation'])
@@ -138,7 +167,8 @@ def work(modelDir, inputDict):
 	faultCurrentThreshold = float(inputDict['faultCurrentThreshold'])
 	faultPOIVolts = []
 	faultVoltsThreshold = float(inputDict['faultVoltsThreshold'])
-	notes, poiShortCircuit = [], {}
+	notes = []
+	poiShortCircuit = {} if sourceImpedance is None else None
 	if len(phases) < 3:
 		notes.append(f'The breaker {inputDict["newGenerationBreaker"]} has phases {phases} only, so the fault tables show no SLG fault on another phase, and TLG faults {phases} alone.'
 			+ (' The POI has no unfaulted phase, so the effective grounding screen cannot show a voltage rise there.' if len(phases) == 1 else ''))
@@ -163,6 +193,7 @@ def work(modelDir, inputDict):
 
 		flicker, derOnFaultCurrents = {}, {}
 		[maxFlickerLocation, maxFlickerVal] = ['',0]
+		tapPositions = None
 
 		# run analysis with DER on and off under both load conditions
 		for der in ['On', 'Off']:
@@ -179,7 +210,10 @@ def work(modelDir, inputDict):
 			# solve the circuit in OpenDSS
 			circuit, values, solarNotes = _snapshot(tree)
 			values.update(loadValues)
-			data = _powerFlow(circuit, values, modelDir)
+			# A DER trip is faster than the regulator delay. Freeze this load's DER-on taps for the off state.
+			data = _powerFlow(circuit, values, modelDir, sourceImpedance, fixedTaps=tapPositions)
+			if data['nodeVolts'][poi] <= 0:
+				raise ValueError(f'POI {poi} has no pre-fault voltage. Check its connection to the grid.')
 			notes += solarNotes + data['notes']
 
 			# generate voltage, current and thermal plots
@@ -243,13 +277,13 @@ def work(modelDir, inputDict):
 
 			# check for tap_position values and violations
 			if der == 'On':
-				tapPositions = copy.deepcopy(data['tapPositions'])
+				tapPositions = data['tapPositions']
 			else: # der off
 				for tapType in ['tapA','tapB','tapC']:
 					for key in tapPositions[tapType].keys():
 						# calculate tapPositions
 						tapDerOn = int(tapPositions[tapType][key])
-						tapDerOff = int(data['tapPositions'][tapType][key])
+						tapDerOff = int(data['targetTapPositions'][tapType][key])
 						tapDifference = abs(tapDerOn-tapDerOff)
 						# check for violations
 						content = [loadCondition, key+' '+tapType, tapDerOn, \
@@ -260,7 +294,7 @@ def work(modelDir, inputDict):
 			# voltages during the fault
 			for faultType, faultPhases in faults.items():
 				(faultVolts, _, faultCurrents, _, _), faultNotes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
-					values=data['values'], after=_fault(poi, faultPhases, poiShortCircuit))
+					values=data['values'], after=_fault(poi, faultPhases, poiShortCircuit), sourceImpedance=sourceImpedance)
 				notes += faultNotes
 				faultCurrents = {key: max(amps) for key, amps in faultCurrents.items()}
 
@@ -281,14 +315,15 @@ def work(modelDir, inputDict):
 						faultCurrentViolations.append([loadCondition, poi, faultType, key, derOffVal, derOnVal, percentChange, \
 							(percentChange>=faultCurrentThreshold)])
 
-				# get fault voltage values at POI: the highest phase voltage during the fault
+				# With no healthy phase, show the residual voltage but do not imply that grounding passed.
 				preFaultval = data['nodeVolts'][poi]
-				postFaultVal = max(faultVolts[poi])
-				percentChange = 100*(postFaultVal/preFaultval)
+				healthy = set(phases) - set(faultPhases)
+				postFaultVal = max(faultVolts[poi]['ABC'.index(p)] for p in (healthy or phases))
+				percentChange = 100 * postFaultVal / preFaultval if healthy else None
 				faultPOIVolts.append(['Der '+ der + ' ' + \
 					loadCondition + ' Load', poi, faultType, preFaultval,\
 						postFaultVal, percentChange, \
-						(percentChange>=faultVoltsThreshold)])
+						(percentChange is not None and percentChange >= faultVoltsThreshold)])
 
 			# Compare the same conductor in the two solves. Opposite changes can cancel in an average.
 			if der == 'On':
@@ -325,7 +360,7 @@ def work(modelDir, inputDict):
 	outData['faultStepUp'] = faultStepUp
 	outData['faultCurrentViolations'] = faultCurrentViolations
 	outData['faultPOIVolts'] = faultPOIVolts
-	if poiShortCircuit['zsc'] < 0.01:
+	if poiShortCircuit is not None and poiShortCircuit['zsc'] < 0.01:
 		notes.append(f'The POI {poi} is {poiShortCircuit["zsc"]:.4f} ohm from the swing bus, which the model, like GridLAB-D, takes as an ideal source, '
 			'so its fault currents are far higher than a real source would allow.')
 	outData['notes'] = list(dict.fromkeys(notes))
@@ -354,13 +389,14 @@ def _snapshot(tree):
 			notes.append(f'{error} Its inverter keeps the output the feeder sets, if any.')
 	return {key: ob for key, ob in tree.items() if key not in offline}, values, notes
 
-def _powerFlow(circuit, values, modelDir):
+def _powerFlow(circuit, values, modelDir, sourceImpedance=None, fixedTaps=None):
 	''' Solve circuit, a GridLAB-D feeder tree, in OpenDSS with the snapshot values gldToDss.gldTreeToDss takes, at the regulator taps that
 	GridLAB-D 4.0 has at the end of its first time step (_taps), and sum up the results as the model shows them, by name: each node's
 	average phase voltage (leaving out phases at 0 V), to 0.01 V, its nominal voltage, and that average as a share of 120 V on it; each
 	link's summed phase currents and its highest phase current per unit of its continuous rating (a transformer's in amps per phase at its
 	from end); and each regulator's taps, whether real power flows backward through any of its phases, and its summed current times the
-	average voltage of its ends (kVA). Also return the values with those taps and the notes of the solve. '''
+	average voltage of its ends (kVA). With fixedTaps, solve at those positions but retain the independently calculated
+	tap targets for the Tap Changes table. Also return the values with the applied taps and the notes of the solve. '''
 	with warnings.catch_warnings():
 		warnings.simplefilter('ignore') # The notes of the solve give the converter's warnings.
 		obs = gldToDss._prepare(circuit, values)
@@ -368,11 +404,15 @@ def _powerFlow(circuit, values, modelDir):
 	read = {}
 	def after(busOf, elements):
 		read['reverseFlow'] = {name: any(_terminalPower(element) < -0.001 for element in elements.get(name, [])) for name in regulators}
-	(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir, values=values, after=after)
+	(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
+		values=values, after=after, sourceImpedance=sourceImpedance)
 	taps, moved = _taps(obs, volts)
-	if moved:
-		values = {**values, **{f'{name}.tap_{phase}': tap for name, phaseTaps in taps.items() for phase, tap in phaseTaps.items()}}
-		(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir, values=values, after=after)
+	targets = {'tap' + phase: {name: phaseTaps[phase] for name, phaseTaps in taps.items()} for phase in 'ABC'}
+	applied = targets if fixedTaps is None else fixedTaps
+	if moved or applied != targets:
+		values = {**values, **{f'{name}.tap_{phase}': tap for phase in 'ABC' for name, tap in applied['tap' + phase].items()}}
+		(volts, bases, currents, ratings, states), notes = voltageDrop.solveOpenDss({'tree': circuit}, modelDir,
+			values=values, after=after, sourceImpedance=sourceImpedance)
 	for name, ob in obs.items(): # A transformer is rated in kVA: give it in amps per phase at its from end, where its current is read.
 		phases = gldToDss._phases(ob) if ob['object'] == 'transformer' else ''
 		if phases and bases.get(ob['from']):
@@ -396,7 +436,7 @@ def _powerFlow(circuit, values, modelDir):
 		edgeCurrentSum={name: sum(amps) for name, amps in currents.items()},
 		edgeValsPU={name: max(amps) / (ratings.get(name) or 1e9) for name, amps in currents.items()},
 		edgePower={name: sum(currents[name]) * (nodeVolts[obs[name]['from']] + nodeVolts[obs[name]['to']]) / 2 / 1000 for name in regulators},
-		tapPositions={'tap' + phase: {name: phaseTaps[phase] for name, phaseTaps in taps.items()} for phase in 'ABC'})
+		tapPositions=applied, targetTapPositions=targets)
 
 def _taps(obs, volts):
 	''' Return the taps of each regulator in obs, the feeder's objects by name as gldToDss reads them, at the end of GridLAB-D 4.0's first
@@ -443,14 +483,18 @@ def _taps(obs, volts):
 	return taps, moved
 
 def _fault(poi, phases, read):
-	''' Return an after function for voltageDrop.solveOpenDss that puts the positive-sequence short-circuit impedance (ohms) of the node
-	poi in read['zsc'], then faults phases of poi to ground, through 0.0001 ohm, and solves again. Each generator, which the converter
+	''' Return an after function for voltageDrop.solveOpenDss that optionally records the positive-sequence short-circuit impedance
+	at the POI for the ideal-source warning, then faults phases of poi to ground through 0.0001 ohm. Each generator, which the converter
 	writes only for inverters, becomes OpenDSS's simple inverter (model 7) for the fault: it holds its output down to 0.8333 per unit
 	voltage, and below that the current it gives there, 1.2 times its current at nominal voltage. '''
 	def after(busOf, elements):
-		opendss.dss.Circuit.SetActiveBus(busOf[poi])
-		opendss.dss.Bus.ZscRefresh() # Its solution replaces the circuit's voltages, which the solve below works out again.
-		read['zsc'] = abs(complex(*opendss.dss.Bus.Zsc1()))
+		if read is not None and 'zsc' not in read:
+			opendss.dss.Circuit.SetActiveBus(busOf[poi])
+			opendss.dss.Bus.ZscRefresh()
+			read['zsc'] = abs(complex(*opendss.dss.Bus.Zsc1()))
+			# ZscRefresh replaces the operating point with test voltages. Model 7
+			# cannot start from zero on the other phases when Z0 equals Z1.
+			opendss.runDssCommand('solve')
 		for command in ['BatchEdit Generator..* model=7 vminpu=0.8333',
 			f'new object=fault.poi phases={len(phases)} bus1={busOf[poi]}{gldToDss._dssNodes(phases)} r=0.0001', 'solve']:
 			opendss.runDssCommand(command)

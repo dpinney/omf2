@@ -23,7 +23,7 @@
 	<script type="text/javascript" src="{{pathPrefix}}/static/plotly-1.50.1.min.js"></script>
 	<script>
 		function plotGraph(graphTitle, graphData ) {
-			Plotly.newPlot(graphTitle, JSON.parse( graphData ) || {} )
+			Plotly.newPlot(graphTitle, parsePlotlyFigure(graphData) || {})
 		}
 	</script>
 </head>
