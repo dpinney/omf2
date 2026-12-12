@@ -67,6 +67,44 @@ class DemandResponseTests(unittest.TestCase):
         self.assertAlmostEqual(out['DRCase'][1], 87600 - rebate)
         self.assertAlmostEqual(out['DRCase'][0], 876000)
 
+    def test_substitution_stays_within_each_day_including_event_days(self):
+        load = [0] * 8760
+        load[:2], load[24:26] = [40, 60], [60, 40]
+        self.curve.write_text(''.join(f'{kw}\n' for kw in load))
+        for program in ('2tierCPP', 'PTR', '24hourly'):
+            with self.subTest(program=program):
+                out = self.simulate(rateStruct=program, LoadunderManagement='100',
+                                    rateCPP='0.2', ratePTR='0.1', SubstitutionPriceElasticity='-1',
+                                    rate24hourly=','.join(['0.2'] + ['0.1'] * 23))
+                # Doubling the peak price halves the peak/off-peak ratio.
+                # Each day's original 100 kWh still has to fit within that day.
+                kw = out['modifiedLoad']
+                self.assertAlmostEqual(kw[0], 25)
+                self.assertAlmostEqual(kw[24], 300 / 7)
+                self.assertAlmostEqual(sum(kw[:24]), 100)
+                self.assertAlmostEqual(sum(kw[24:48]), 100)
+                self.assertEqual(sum(kw[48:]), 0)
+                self.assertAlmostEqual(out['DRCase'][3], 75 * 10)
+                peak = 25 + 300 / 7
+                if program == 'PTR':
+                    self.assertAlmostEqual(out['rebateCost'], (100 - peak) * .1)
+                    self.assertAlmostEqual(out['DRCase'][1], 20 - out['rebateCost'])
+                else:
+                    self.assertAlmostEqual(out['DRCase'][1], 20 + .1 * peak)
+
+    def test_each_ordinary_day_uses_its_own_load_weighted_price(self):
+        load = [0] * 8760
+        load[0], load[25], load[48] = 100, 100, 200
+        self.curve.write_text(''.join(f'{kw}\n' for kw in load))
+        out = self.simulate(numCPPDays='1', DailyPriceElasticity='-1', LoadunderManagement='100')
+        # Peak price doubles on the first day, off-peak price is unchanged
+        # on the second, and the third is a tenfold-price CPP event.
+        self.assertEqual(out['eventHours'], [[48, 48]])
+        self.assertAlmostEqual(out['modifiedLoad'][0], 50)
+        self.assertAlmostEqual(out['modifiedLoad'][25], 100)
+        self.assertAlmostEqual(out['modifiedLoad'][48], 20)
+        self.assertAlmostEqual(out['DRCase'][0], 170)
+
     def test_all_event_days_and_empty_groups(self):
         february = dict(startMonth='2', stopMonth='2')
         out = self.simulate(**february, numCPPDays='28', stopHour='23',

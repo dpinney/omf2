@@ -32,9 +32,7 @@ hidden = False
 def _storageRating(tree):
 	"""Sum explicit power ratings in kW for enabled storage elements."""
 	rating = 0.
-	for element in tree:
-		if str(element.get('enabled', 'yes')).lower() in ('no', 'false', '0'):
-			continue
+	for element in opendss._activeDevices(tree):
 		kind = element.get('object', '').lower().split('.')[0]
 		if kind == 'storage':
 			# OpenDSS kW is a dispatch setting. Only kWrated gives the power rating.

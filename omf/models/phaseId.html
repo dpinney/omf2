@@ -94,7 +94,7 @@
 		<div id="predictedPhases" class="tightContent">
 			{% if allOutputDataDict.classifiedCount is defined %}
 			<p>{{ allOutputDataDict.classifiedCount }} classified meters, {{ allOutputDataDict.changedCount }} proposed changes.
-				{{ allOutputDataDict.unclassifiedCount }} meters lacked enough data for a prediction (N/A).</p>
+				{{ allOutputDataDict.unclassifiedCount }} meters lacked a usable window or had tied phase votes (N/A).</p>
 			{% endif %}
 			<table style="width:100%">
 				<tr>

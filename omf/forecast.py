@@ -13,7 +13,6 @@ import datetime
 from datetime import datetime as dt
 from datetime import timedelta, date
 from sklearn.model_selection import GridSearchCV
-from scipy.stats import zscore
 
 
 class suppress_stdout_stderr(object):
@@ -456,7 +455,14 @@ class svmNextDayPeakTime:
 
 # --------------------------- Kevin's neural net code ----------------------- #
 
-def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
+def backtest_features(df):
+	"""Fit the hourly forecast's scaling on its training rows only."""
+	if len(df) <= 8760:
+		raise ValueError("The neural backtest needs training history before its last 8,760 hours.")
+	return makeUsefulDf(df, training_rows=len(df) - 8760)
+
+
+def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None, training_rows=None):
 	"""
 	Turn a dataframe of datetime and load data into a dataframe useful for
 	machine learning. Normalize values.
@@ -464,11 +470,13 @@ def makeUsefulDf(df, noise=2.5, hours_prior=24, structure=None):
 	from pandas.tseries.holiday import USMemorialDay, USLaborDay, USThanksgivingDay, Holiday, nearest_workday
 
 	def standardized(values):
-		# A constant feature carries no variation. SciPy's zero deviation
-		# would otherwise turn the entire column into NaNs.
-		if np.ptp(np.asarray(values)) == 0:
+		# Stored networks retain their original full-history scaling. An hourly
+		# backtest must not learn the distribution of its held-out load or weather.
+		values = np.asarray(values, dtype=float)
+		reference = values[:training_rows]
+		if np.ptp(reference) == 0:
 			return np.zeros(len(values))
-		return zscore(values)
+		return (values - reference.mean()) / reference.std()
 
 	def holiday_dates(name, month, day):
 		# Preserve the training features for both the actual and observed dates.
@@ -585,26 +593,30 @@ def train_neural_net(X_train, y_train, epochs, HOURS_AHEAD=24, structure=None):
 	
 	return model
 
-def neural_net_predictions(all_X, all_y, epochs=20, model=None, save_file=None):
-	"""
-	Perform neural net predictions processing for OMF helper-library workflows.
-	"""
-	X_train, y_train = all_X[:-8760], all_y[:-8760]
+def _hourly_predictions(model, features):
+	"""Read one load per sample from a single-output Keras model."""
+	result = np.asarray(model.predict(features.to_numpy(dtype=float), verbose=0))
+	if result.shape == (len(features), 1):
+		result = result[:, 0]
+	if result.shape != (len(features),) or not np.isfinite(result).all():
+		raise ValueError("Expected one finite predicted load per hour.")
+	return result.tolist()
 
-	if model == None:
+
+def neural_net_predictions(all_X, all_y, epochs=20, model=None, save_file=None):
+	"""Score and return the same forecasts for the last 8,760 hours."""
+	X_train, y_train = all_X[:-8760], all_y[:-8760]
+	if model is None:
 		model = train_neural_net(X_train, y_train, epochs)
-	
-	predictions = [float(f) for f in model.predict(np.asarray(all_X[-8760:].values.tolist()), verbose=0)]
-	train = [float(f) for f in model.predict(np.asarray(all_X[:-8760].values.tolist()), verbose=0)]
+	predictions = _hourly_predictions(model, all_X[-8760:])
 	accuracy = {
 		'test': MAPE(predictions, all_y[-8760:]),
-		'train': MAPE(train, all_y[:-8760])
+		'train': MAPE(_hourly_predictions(model, X_train), y_train)
 	}
-	
-	if save_file != None:
+	if save_file is not None:
 		model.save(save_file)
+	return predictions, accuracy
 
-	return [float(f) for f in model.predict(np.asarray(all_X[-8760:].values.tolist()), verbose=0)], accuracy
 
 def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None, model=None, structure=None):
 	"""
@@ -619,23 +631,35 @@ def neural_net_next_day(all_X, all_y, epochs=20, hours_prior=24, save_file=None,
 	X_test = all_X_n[-8760:]
 	y_test = all_y_n[-8760:]
 
-	if model == None:
+	if structure == '3D' and (not np.any(y_train) or not np.any(y_test)):
+		raise ValueError("Peak likelihood needs nonzero loads in both the training and test windows to estimate MAPE.")
+	if model is None:
 		model = train_neural_net(X_train, y_train, epochs, structure=structure)
 
 	if structure != '3D':
-		predictions_test = [float(f) for f in model.predict(np.asarray(X_test.values.tolist()), verbose=0)]
-		train = [float(f) for f in model.predict(np.asarray(X_train.values.tolist()), verbose=0)]	
+		predictions_test = _hourly_predictions(model, X_test)
+		train = _hourly_predictions(model, X_train)
 		accuracy = {
 			'test': MAPE(predictions_test, y_test),
 			'train': MAPE(train, y_train)
 		}
-		predictions = [float(f) for f in model.predict(np.asarray(all_X[-24:].values.tolist()), verbose=0)]
+		predictions = _hourly_predictions(model, all_X[-24:])
 	else:
+		def daily_predictions(features):
+			values = np.asarray(model.predict(features, verbose=0))
+			if values.shape == (len(features), 24, 1):
+				values = values[:, :, 0]
+			if values.shape != (len(features), 24) or not np.isfinite(values).all():
+				raise ValueError("Peak networks must predict 24 finite hourly loads per day.")
+			return values
+
+		# Keras MAPE divides by epsilon at a zero reading. A single outage can
+		# make the peak error bars billions of kW wide. Use the hourly MAPE rule.
 		accuracy = {
-			'test': model.evaluate(X_test, y_test, verbose=0),
-			'train': model.evaluate(X_train, y_train, verbose=0)
+			'test': MAPE(daily_predictions(X_test), y_test),
+			'train': MAPE(daily_predictions(X_train), y_train)
 		}
-		predictions = [float(f) for f in model.predict(np.array([all_X[-1]]), verbose=0)[0]]
+		predictions = daily_predictions(all_X[-1:])[0].tolist()
 
 	if save_file is not None:
 		# A failed HDF5 export can truncate the file. Replace the stored model only after a successful write.

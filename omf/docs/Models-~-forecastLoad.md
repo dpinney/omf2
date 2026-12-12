@@ -75,7 +75,7 @@ Prophet is turned off by default (partitions = 0). Click Run Model. The page sho
 |---|---|---|---|
 | Historical Curve (.csv file) (stored as `input_histCurve.csv`, named in `histCurveDataFileName`; name shown in `histFileName`) | `Texas_1pm.csv` | kW, temperature | Hourly load and temperature history, at least 26,280 rows (three years). The forecast starts on the day after its last complete day. |
 | Weather Forecast (.csv file) (stored as `input_tempCurve.csv`, named in `tempCurveDataFileName`; name shown in `tempFileName`) | `72hr_TexasTemp.csv` | same unit as `tempc` | Hourly temperature forecast for the 72 hours after the last complete day of history. |
-| Epochs (`epochs`) | 20 | training passes | Number of training epochs for each network. Used only when New Model? is True. |
+| Epochs (`epochs`) | 20 | training passes | Positive whole number of training epochs for each network. Used only when New Model? is True. |
 | New Model? (`newModel`) | False | True / False | True trains three new networks on the Historical Curve and saves them over the stored networks. False uses the stored networks. |
 | One-day model upload (stored as `input_one_day_model.h5`, named in `one_day_modelDataFileName`; name shown in `one_day_model_filename`) | `one_day_model.h5` | Keras .h5 | Network for tomorrow. |
 | Two-day model upload (stored as `input_two_day_model.h5`, named in `two_day_modelDataFileName`; name shown in `two_day_model_filename`) | `two_day_model.h5` | Keras .h5 | Network for day 2. |
@@ -129,7 +129,7 @@ The model checks that load and temperature are finite and each calendar field is
 
 #### Weather Forecast
 
-- A file with no header and one temperature per line, exactly 72 finite numeric values.
+- A file with no header or blank rows and one temperature per line, exactly 72 finite numeric values.
 - Lines 1 to 24 are hours 0 to 23 of tomorrow, lines 25 to 48 are day 2, and lines 49 to 72 are day 3.
 - If the file does not have exactly 72 numbers, the run stops with "The Weather Forecast file needs 72 hourly temperatures, one number per line."
 - Example from `omf/static/testFiles/72hr_TexasTemp.csv`:
@@ -220,7 +220,7 @@ The page first shows the banner "Showing predictions starting <weekday, month da
 
 **Historical comparison.** The percentage of daily peaks in the same month of earlier years that fall below tomorrow's predicted peak.
 
-**Mean Absolute Percentage Error (MAPE).** Each column shows one network's train and test error over all 24 hourly values in each window. Lower values indicate smaller errors.
+**Mean Absolute Percentage Error (MAPE).** Each column shows one network's train and test error over the hours with nonzero measured load in each window. Lower values indicate smaller errors.
 
 **Note.** A link to [storagePeakShave](Models-~-storagePeakShave.md). Clicking it creates a new storagePeakShave model named `fromForecastLoad` with that model's default inputs. No data are carried over from this model.
 
@@ -271,7 +271,7 @@ The method uses the actual temperature for hour *w*, not a forecast.
   - one-hot hour of day, day of week and month
   - flags for six NERC holidays: New Year's, Memorial, Independence, Labor, Thanksgiving and Christmas
   - temperature and temperature squared
-- Load, year and temperature are z-scored. Random Gaussian noise (σ = 2.5) is added to temperature before scaling.
+- The model estimates the mean and standard deviation of each continuous feature from the training rows only, then uses those values to scale both training and test rows. Random Gaussian noise (σ = 2.5) is added to temperature before scaling.
 - The network has five dense ReLU layers, each as wide as the number of features, and one output.
 - Training: Nadam optimizer (learning rate 0.002), MAPE loss, 20 epochs.
 - The model trains on every row except the last 8,760 and predicts the last 8,760.
@@ -296,7 +296,7 @@ The steps are in `_peakLikelihood`, with `add_day`, `makeUsefulDf`, `train_neura
 
    Load, year and temperature are z-scored. The supplied networks use the placeholder rows in load normalization. The lagged loads, training targets, recorded peak and charts exclude those placeholders. Random Gaussian noise is added to temperature before scaling, with σ = 2.5 for day 1, 5 for day 2 and 15 for day 3. Each sample spans 24 consecutive hours with 53 features per hour. The target is the matching 24 hourly loads. Windows crossing a gap in the history are skipped.
 4. **Network.** Five dense ReLU layers, each 53 wide, then Flatten, a dense layer of 636 units and a 24-value output. Training uses the Nadam optimizer (learning rate 0.002), MAPE loss and the number of epochs set on the page, with no early stopping.
-5. **Train and test split.** After removing the forecast windows, the model reserves the last 8,760 windows for testing. It skips the 23 windows that overlap the first test window and trains on the earlier windows. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. In both cases the train and test MAPE come from Keras `evaluate` on the current history.
+5. **Train and test split.** After removing the forecast windows, the model reserves the last 8,760 windows for testing. It skips the 23 windows that overlap the first test window and trains on the earlier windows. When New Model? is True the network is trained on the training set and saved over the stored network. When False, the stored network is used without retraining. OMF computes train and test MAPE from the predicted and measured loads on the current history. The score excludes hours with zero measured load, just as in Backtest mode. Each split needs at least one nonzero reading.
 6. **Forecast.** The last window runs from 00:00 through 23:00 on the forecast day. When a newer Keras version cannot infer the input shape of a bundled network, OMF recreates the architecture in step 4 and loads the saved weights.
 7. **Peak likelihood.** The model treats the daily peaks as independent normal variables and uses the absolute forecast peak times the network's test MAPE divided by 100 as the standard deviation. For each possible value of tomorrow's peak above the recorded maximum, it multiplies the probabilities that the other forecast peaks in the same month fall below that value. It integrates this product over tomorrow's distribution. This accounts for the shared value of tomorrow's peak in every comparison. With three identical continuous distributions and no prior record, each day has a one-third chance of winning. With zero uncertainty the model uses the predicted value directly. A tie does not set a new record.
 
@@ -327,7 +327,7 @@ The following limitation applies to older saved results until you rerun the mode
 ### Peak Likelihood
 
 - **History length.** At least three years of hourly history are needed.
-- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. The optional ml dependencies exclude Keras 3.16.0. Keras 3.15.0 and 3.15.1 both saved and reloaded a trained network in the same environment. A failed export leaves that network's previous file intact.
+- **Saving trained networks.** With TensorFlow 2.17 and NumPy 1.26, Keras 3.16.0 can fail during HDF5 export with `NoneType copy mode not allowed`. The optional ml dependencies exclude Keras 3.16.0. Keras 3.15.0 and 3.15.1 both saved and reloaded a trained network in the same environment. If training or export fails for any day, all three previous network files remain intact.
 - **Forecast horizon.** The likelihood covers only the displayed comparison period. Later days in the month could set a higher peak. The normal distribution and use of hourly MAPE as peak uncertainty are modeling assumptions.
 - **Fixed uncertainty band.** The shaded band on the Load forecast chart uses fixed percentages. The peak chart uses the network errors.
 

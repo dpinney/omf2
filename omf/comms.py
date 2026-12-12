@@ -5,7 +5,8 @@ feeders, including smart-meter bandwidth and RF planning helpers.
 import json, os, shutil, math, tempfile, random, webbrowser
 from os.path import join as pJoin
 from collections import defaultdict
-from pyproj import Proj, transform, Geod
+from functools import lru_cache
+from pyproj import Transformer, Geod
 from scipy.spatial import ConvexHull, Delaunay
 import networkx as nx
 import numpy as np
@@ -50,17 +51,23 @@ def treeToNxGraph(inTree):
 
 def treeToCommsDiNxGraph(inTree):
 	"""Build the directed circuit, retaining unnamed links and identifying actual swing buses."""
+	from omf.solvers.gridlabd import feeder
+	from omf.solvers.opendss import gldToDss
+
+	# A GLM can use class:id for both declarations and references. Normalize
+	# private copies so the caller can still write the original feeder.
+	if any(':' in item.get('object', '') for item in inTree.values()):
+		inTree = {k: item.copy() for k, item in inTree.items()}
+		feeder.removeNumberRefs({k: item for k, item in inTree.items() if 'object' in item})
 	graph = nx.DiGraph()
 	for item in inTree.values():
 		kind = item.get('object', '')
 		if 'from' in item and 'to' in item:
-			if kind == 'switch':
-				phases = [p for p in 'ABC' if p in item.get('phases', 'ABC')]
-				openPhases = [str(item.get(f'phase_{p}_state', 'CLOSED')).upper() == 'OPEN' for p in phases]
-				openByPhase = any(openPhases)
-				if str(item.get('operating_mode', '')).upper() == 'INDIVIDUAL':
-					openByPhase = bool(openPhases) and all(openPhases)
-				if str(item.get('status', '')).upper() == 'OPEN' or openByPhase:
+			if kind in ('switch', 'recloser', 'sectionalizer', 'fuse'):
+				# Use the same banked/individual initialization as feeder conversion.
+				device = {'phases': 'ABC', **item}
+				phases = gldToDss._phases(device)
+				if phases and all(gldToDss._isOpen(device, p) for p in phases):
 					continue
 			graph.add_edge(item['from'], item['to'], type=kind, length=float(item.get('length', 0)))
 			continue
@@ -676,27 +683,26 @@ def convertOmd(pathToOmdFile):
 
 
 def latLonValidation(inGraph):
-	'''Checks if an omd has invalid latlons, and if so, converts to stateplane coordinates or generates random values '''
-	latitude_min = min([inGraph.nodes[nodewithPosition]['pos'][1] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')])
-	longitude_min = min([inGraph.nodes[nodewithPosition]['pos'][0] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')])
-	latitude_max = max([inGraph.nodes[nodewithPosition]['pos'][1] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')])
-	longitude_max = max([inGraph.nodes[nodewithPosition]['pos'][0] for nodewithPosition in nx.get_node_attributes(inGraph, 'pos')])
-	if latitude_min < -180 or latitude_max > 180 or longitude_min < -90 or longitude_max > 90:
-		for nodeToChange in nx.get_node_attributes(inGraph, 'pos'):
-			inGraph.nodes[nodeToChange]['pos'] = statePlaneToLatLon(inGraph.nodes[nodeToChange]['pos'][1], inGraph.nodes[nodeToChange]['pos'][0])
+	"""Validate map positions and preserve the legacy State Plane fallback."""
+	positions = nx.get_node_attributes(inGraph, 'pos')
+	for name, (lat, lon) in positions.items():
+		if not (math.isfinite(lat) and math.isfinite(lon)):
+			raise ValueError(f'Invalid communications coordinates for {name}.')
+	if any(abs(lat) > 90 or abs(lon) > 180 for lat, lon in positions.values()):
+		for name, (northing, easting) in positions.items():
+			inGraph.nodes[name]['pos'] = statePlaneToLatLon(easting, northing)
 	return inGraph
 
 
-def statePlaneToLatLon(easting, northing, epsg = None):
-	"""
-	Perform state plane to lat lon processing for OMF helper-library workflows.
-	"""
-	if not epsg:
-		# Center of the USA default
-		epsg = 26978
-	inProj = Proj(init = 'EPSG:' + str(epsg), preserve_units = True)
-	outProj = Proj(init = 'EPSG:4326')
-	lon, lat = transform(inProj, outProj, easting, northing)
+@lru_cache(maxsize=8)
+def _toWgs84(epsg):
+	# Reuse the projection for every point on the same feeder.
+	return Transformer.from_crs(epsg, 4326, always_xy=True)
+
+
+def statePlaneToLatLon(easting, northing, epsg=None):
+	"""Convert projected coordinates, defaulting to NAD83 / Kansas South."""
+	lon, lat = _toWgs84(epsg or 26978).transform(easting, northing, errcheck=True)
 	return (lat, lon)
 
 

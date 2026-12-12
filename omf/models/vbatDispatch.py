@@ -68,10 +68,7 @@ def pyVbat(ambient, modelDir, i):
 		return VB.WH(*variables, year=int(i.get('year', 2001))).generate() # water heater
 
 def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
-	### Di's Modified dispatch code	
-	"""
-	Perform pulp func processing for the vbat dispatch model.
-	"""
+	"""Minimize monthly peaks, breaking ties by the amount of thermal load shifted."""
 	# Use the same positive hourly thermal retention as stacked dispatch.
 	timeConstant = float(inputDict["capacitance"]) * float(inputDict["resistance"])
 	alpha = np.exp(-1 / timeConstant)
@@ -94,7 +91,6 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	model = pulp.LpProblem("Demand charge minimization problem", pulp.LpMinimize)
 	VBpower = pulp.LpVariable.dicts("ChargingPower", range(8760)) # decision variable of VB charging power; dim: 8760 by 1
 	VBenergy = pulp.LpVariable.dicts("EnergyState", range(8760)) # decision variable of VB energy state; dim: 8760 by 1
-	VBdispatch = pulp.LpVariable.dicts("NumberTimesDispatched", range(8760), lowBound=0) #upBound=1.5)
 
 	for i in range(8760):
 		VBpower[i].lowBound = -min(P_lower[i], max(0, demand[i]))
@@ -104,7 +100,8 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	pDemand = pulp.LpVariable.dicts("MonthlyDemand", range(12), lowBound=0)
 	
 	# Objective function: Minimize sum of peak demands
-	model += pulp.lpSum(pDemand) 
+	peakSum = pulp.lpSum(pDemand)
+	model += peakSum
 
 	# VB energy state as a function of VB power
 	model += VBenergy[0] == VBpower[0]
@@ -121,6 +118,10 @@ def pulpFunc(inputDict, demand, P_lower, P_upper, E_UL, monthHours):
 	status = model.solve(cbc_solver)
 	if status != pulp.LpStatusOptimal:
 		raise RuntimeError(f"Monthly VBAT dispatch failed: {pulp.LpStatus[status]}")
+
+	# A tied schedule can change the bill and unnecessarily block charging
+	# by lower-priority fleets. Minimize activity at the same peak sum.
+	VB.minimize_activity(model, VBpower, peakSum, meterDemand, [range(s, f) for s, f in monthHours], solver=cbc_solver)
 
 	return [VBpower[i].varValue for i in range(8760)], [VBenergy[i].varValue for i in range(8760)], PuLP_random_seed
 

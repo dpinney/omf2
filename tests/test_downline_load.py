@@ -54,3 +54,28 @@ new load.c bus1=east kw=12
 """)
         self.assertEqual(result['primary'], 20)
         self.assertEqual(result['source'], 20)
+
+    def test_radial_downline_follows_the_source_across_reversed_connections(self):
+        result = downline("""new circuit.test bus1=source
+new line.first bus1=mid bus2=source
+new transformer.backwards windings=2 buses=[far,mid]
+new load.local bus1=mid kw=5
+new load.remote bus1=far kw=8
+new generator.dg bus1=far kw=3
+""")
+        self.assertEqual(result, {'source': 10, 'mid': 10, 'far': 5})
+
+    def test_source_edit_and_device_commands_control_the_final_topology(self):
+        result = downline("""new circuit.test
+edit vsource.source bus1=supply
+new line.head bus1=mid bus2=supply
+new line.drop bus1=mid bus2=far
+new load.a bus1=mid kw=10
+new load.b bus1=far kw=20
+new generator.c bus1=mid kw=4
+disable line.drop
+disable load.a
+enable load.a
+disable generator.c
+""")
+        self.assertEqual(result, {'supply': 10, 'mid': 10, 'far': 20})

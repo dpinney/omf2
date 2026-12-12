@@ -182,6 +182,23 @@ def hostingCapacityMap(modelDir, inputDict: dict, outData: dict):
 		outData["hideMap"] = True
 
 
+def _orientDownline(graph):
+	"""Orient radial branches away from the source, regardless of DSS terminal order."""
+	undirected = graph.to_undirected(as_view=True)
+	reverse = []
+	for component in nx.connected_components(undirected):
+		sources = component & graph.graph['sources']
+		# Retain explicit directions where there is no unique upstream path.
+		if len(sources) != 1 or not nx.is_tree(undirected.subgraph(component)):
+			continue
+		for parent, child in nx.bfs_edges(undirected, sources.pop()):
+			if graph.has_edge(child, parent):
+				reverse.append((child, parent))
+	for child, parent in reverse:
+		graph.add_edge(parent, child, **graph[child][parent])
+		graph.remove_edge(child, parent)
+
+
 def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.DataFrame:
 	"""
 	Run the downline load algorithm workflow and return its results.
@@ -192,6 +209,7 @@ def run_downlineLoadAlgorithm(modelDir, inputDict: dict, outData: dict) -> pd.Da
 	downline_start_time = time.time()
 	nx_data = opendss.dss_to_nx_fulldata( os.path.join( modelDir, 'downlineLoad.dss') )
 	graph = nx_data[0]
+	_orientDownline(graph)
 	buses = [name for name, data in graph.nodes(data=True) if data.get('object') == 'bus']
 	buses_output = {}
 	objectTypesFromGraph = nx.get_node_attributes(graph, 'object')

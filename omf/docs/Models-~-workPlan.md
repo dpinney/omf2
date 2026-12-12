@@ -66,10 +66,10 @@ The load connects to every phase present at the bus, at the bus's voltage. If an
 ## Methodology
 
 1. The circuit is written to `circuit.dss` with OMF's OpenDSS converter. Commands that export, show or plot are dropped.
-2. For each year from the base year to the last study year, the circuit is compiled again, so regulator taps never carry over between years. All existing loads are scaled by (1 + growth)^years with OpenDSS's `loadmult`, the new loads in service that year are added at their stated kW, and the peak power flow is solved. If the base year does not solve the run stops with an error; if a later year does not converge the study stops at the year before.
+2. For each year from the base year to the last study year, the circuit is compiled again, so regulator taps never carry over between years. The study resets the OpenDSS solution year to zero so feeder growth curves cannot apply a second increase. All existing loads are scaled by (1 + growth)^years with OpenDSS's `loadmult`, the new loads in service that year are added at their stated kW, and the peak power flow is solved. If the base year does not solve the run stops with an error; if a later year does not converge the study stops at the year before.
 3. Checks, each against its limit:
-   - Voltage: the lowest and highest per-unit voltage, on a 120 V base, at every distribution-transformer primary and every load served at 1 kV or more. Dead phases are skipped.
-   - Lines: OpenDSS's percent of normal amps on primary lines (600 V to 21 kV line-to-neutral) that are not switches and whose `normamps` is stated on the line or its linecode.
+   - Voltage: the lowest and highest per-unit voltage, on a 120 V base, at every distribution-transformer primary and every load served at 1 kV or more. Dead phases are skipped. The model preserves assigned bus voltage bases and calculates missing ones from the feeder’s voltage list. Specify `VoltageBases` or `SetkVBase` for voltages outside OpenDSS’s defaults.
+   - Lines: the highest current at either terminal as a percent of normal amps on primary lines (600 V to 21 kV line-to-neutral) that are not switches and whose `normamps` is stated on the line or its linecode.
    - Transformers: apparent power at winding 1 divided by the nameplate kVA. A transformer whose windings are all above 1 kV is a power transformer, unless a regcontrol drives it and its winding voltages match, in which case it is a regulator.
 4. Each failure keeps the year it first fails and its worst value over the study. A failure already present in the base year is scheduled in the first CWP year.
 5. Projects, each sized for its element's worst year so a CWP item also serves the long-range load:

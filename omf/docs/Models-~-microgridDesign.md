@@ -163,7 +163,7 @@ The rest of the page is repeated in each tab.
 
 ![battery](images/multiSiteMicrogridDesign_battery.png)
 
-**Resilience Overview.** For each start hour of the year (x axis), the longest outage in hours that the designed system can carry the critical load (y axis).
+**Resilience Overview.** For each start hour from 1 through 8760, matching Outage Start Hour (x axis), the longest outage in hours that the designed system can carry the critical load (y axis).
 
 **Outage Survival Probability.** For each outage length in hours (x axis), the fraction of start hours from which the system serves the critical load for at least that long (y axis).
 
@@ -175,7 +175,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 - RESULTS: Business as usual LCC, Optimal LCC, NPV, IRR in percent and simple payback in years. The workbook subtracts business-as-usual cash flow from optimal site cash flow each year, including year zero. Payback is the point where the cumulative difference reaches zero and stays nonnegative, interpolated within the recovery year. An unrecovered investment shows “No payback”. A zero returned when the solver could not determine IRR shows “N/A”.
 - OPTIMAL SYSTEM DESIGN (with existing): purchased and existing PV, PV degradation rate, PV LCOE, purchased wind and wind LCOE, purchased and existing generator capacity, battery kW and kWh.
-- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, total energy produced, percent of load served by on-site and grid renewables, year-one bill reduction after subtracting export credits from both bills (N/A for a zero or negative net baseline), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
+- ANNUAL RESULTS: year-one utility bills and export credits (business as usual and optimal), PV energy (existing, year one and annual average), wind and generator annual energy, average annual total generation including PV degradation, percent of load served by on-site and grid renewables, year-one bill reduction after subtracting export credits from both bills (N/A for a zero or negative net baseline), and year-one CO2 emissions in metric tons for the site, for utility purchases and for on-site fuel burn, each with its business-as-usual value.
 - SYSTEM COSTS and O&M: installed cost in total and by technology, fixed PV, wind and generator O&M, variable generator O&M, fuel cost (optimal and business as usual) and battery replacement costs and years.
 - ANALYSIS PARAMETERS: analysis period, O&M escalation, electricity cost escalation (REopt default) and discount rate, in % per year.
 - TAX AND INSURANCE PARAMETERS: federal income tax rate (REopt default).
@@ -184,7 +184,7 @@ These screenshots are from an earlier release; the current hourly charts use cal
 
 ## Methodology
 
-1. The model checks each selected CSV for 8760 rows. If the critical load file is disabled, it multiplies each hourly site load by the Critical Load Factor.
+1. The model checks each selected CSV for 8760 rows of finite values, with no skipped hours. If the critical load file is disabled, it multiplies each hourly site load by the Critical Load Factor.
 2. For each load column, and then for the summed load when there is more than one column, the model builds a REopt scenario with these sections:
    - Site: latitude and longitude.
    - ElectricLoad: the hourly load, the year and the hourly critical load.
@@ -206,6 +206,7 @@ REopt itself fills in all values the model does not set, such as PV O&M cost, PV
 - The curtail and export settings for solar also apply to wind.
 - With Outage Start Hour = 0, no resilience results are produced, so the resilience charts and the overview's survived-outage cell are left empty.
 - In a multi-site run, `ProForma.xlsx` stores the combined scenario on Results Summary and Inputs and each site on a separate Building sheet. The raw REopt files, including `results.json`, belong to the final combined scenario.
+- MicrogridUP may provide existing wind and storage capacity. The itemized installation estimates count only additions beyond that capacity, separately for battery kW and kWh. Unused capacity earns no resale credit. REopt does not model existing wind and storage like existing PV, so its overall financial totals can differ from those itemized estimates.
 - The Fossil Generator Cost tooltip says $/kWh; the input is in $/kW. The Wind, Battery and Fossil MACRS tooltips say "for solar"; each applies to its own technology.
 
 ## Related Models

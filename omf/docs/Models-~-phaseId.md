@@ -30,7 +30,7 @@ The inputs are under "Simulation Specs".
 - **Row 2:** the current recorded phase for each meter, as the integer `1`, `2` or `3` (phase A, B or C).
 - **Rows 3 onward:** voltage magnitude readings in volts. All meters must be read at the same times, so each row is one time step. Leave a cell blank where a reading is missing.
 
-The model works out each meter's base voltage automatically. It picks whichever of 120, 208, 240, 277, 480 or 7,200 V is closest to the meter's mean reading (rounded to the nearest volt). If the mean differs from that nearest base voltage by more than 80% of it, the run stops with a request to check the voltage units and nominal levels. A meter whose readings are all blank is kept, but it cannot be analysed (see the `N/A` rows under [Outputs](#outputs)).
+The model treats zero-volt outages as missing before estimating each meter's base voltage. It picks whichever of 120, 208, 240, 277, 480 or 7,200 V is closest to the meter's mean reading (rounded to the nearest volt). If the mean differs from that nearest base voltage by more than 80% of it, the run stops with a request to check the voltage units and nominal levels. A meter whose readings are all blank is kept, but it cannot be analysed (see the `N/A` rows under [Outputs](#outputs)).
 
 Example (the first rows and five columns of the example file):
 
@@ -92,9 +92,9 @@ Meters that could not be analysed appear at the end of the table. Their predicti
 4. **Cluster each window.** The data is split into consecutive windows of Window Size voltage differences. In each window, meters with missing or entirely constant voltage readings are left out. The remaining meters are grouped by spectral clustering four times, with 6, 12, 15 and 30 clusters. A clustering is skipped when there are not more meters than clusters.
 5. **Build the co-association matrix.** The model counts how often each pair of meters lands in the same cluster, across all windows and all four clusterings.
 6. **Find the final clusters.** Spectral clustering of the co-association matrix gives Clusters (`kFinal`) final groups.
-7. **Assign phases.** Each final group is assigned the most common original phase label among its meters. Every meter in the group gets that phase as its predicted phase.
-8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). The within-cluster mean excludes the meter itself. The comparison uses the nearest cluster assigned a different phase. A singleton cluster, no alternative phase or two zero distances give a score of zero.
-9. **Omit meters with no data.** Meters that did not participate in any clustering window get the value -99.
+7. **Assign phases.** Each final group is assigned the most common original phase label among its meters. If two or more phases tie for the highest count, the group gets no prediction.
+8. **Score confidence.** A modified silhouette coefficient is computed for each meter from the co-association matrix (distance = 1 - co-association). Distances use only pairs that appeared together in a clustering. The within-cluster mean excludes the meter itself. The comparison uses the nearest cluster assigned a different phase. No observed peers, no observed alternative phase or two zero distances give a score of zero.
+9. **Omit meters with no data.** Meters without a clustering window or with tied votes get the value -99.
 
 ## Assumptions and Limitations
 

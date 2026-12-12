@@ -74,7 +74,7 @@ def _forecast_errors(df, modelDir, start_date, model):
 		history = df.copy()
 		history["dates"] = pd.date_range(start_date, freq="h", periods=len(history))
 		history.columns = ["load", "tempc", "dates"]
-		features, load = omf.forecast.makeUsefulDf(history)
+		features, load = omf.forecast.backtest_features(history)
 		predictions, _ = omf.forecast.neural_net_predictions(features, load)
 		actual = load.iloc[-len(predictions):].to_numpy(dtype=float)
 		times = None

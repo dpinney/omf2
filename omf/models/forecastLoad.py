@@ -50,7 +50,7 @@ def work(modelDir, inputDict):
 	df = df.sort_values('dates').reset_index(drop=True)
 	if df['dates'].duplicated().any():
 		raise ValueError("The neural network history must contain one load per timestamp.")
-	all_X, all_y = loadForecast.makeUsefulDf(df)
+	all_X, all_y = loadForecast.backtest_features(df)
 	nn_pred, nn_accuracy = loadForecast.neural_net_predictions(all_X, all_y)
 	outData["actual_nn"] = df['load'][-8760:].tolist()
 	test_dates = df['dates'].iloc[-8760:]
@@ -155,19 +155,19 @@ def _loadPeakNetwork(path):
 			raise
 		model = loadForecast.peak_network(24, 53)
 		model.load_weights(path)
-	# Report MAPE even when a user-supplied network was trained with a different loss.
-	model.compile(loss='mape')
 	return model
 
 
 def _peakLikelihood(modelDir, inputDict):
 	"""Forecast three complete days and compare the peaks in tomorrow's calendar month."""
 	newModel = inputDict['newModel'] == 'True'
-	epochs = int(inputDict['epochs']) if newModel else 0
+	epochs = int(str(inputDict['epochs'])) if newModel else 0
+	if newModel and epochs < 1:
+		raise ValueError('Use at least one epoch when training new peak networks.')
 	history = _history(modelDir, inputDict, 'histCurveDataFileName', 'Load CSV file is incorrect format.')
 	weatherText = inputText(modelDir, inputDict, 'tempCurveDataFileName')
 	try:
-		weather = [float(i) for i in weatherText.splitlines() if i.strip()]
+		weather = [float(i) for i in weatherText.splitlines()]
 		if len(weather) != 72 or not np.isfinite(weather).all():
 			raise ValueError
 	except ValueError as exc:
@@ -181,13 +181,16 @@ def _peakLikelihood(modelDir, inputDict):
 		raise ValueError('The history needs complete days with one load for each hour.')
 	df = completeDays
 	loads, accuracies, forecastDays = [], [], []
+	trained = []
 	for day, (network, noise) in enumerate([('one_day_model', 2.5), ('two_day_model', 5), ('three_day_model', 15)]):
 		df, forecastDay = loadForecast.add_day(df, weather[24*day:24*day + 24])
 		forecastDays.append(forecastDay)
 		all_X, all_y = loadForecast.makeUsefulDf(df, hours_prior=24*(day + 1), noise=noise, structure='3D')
 		path = pJoin(modelDir, inputDict[network + 'DataFileName'])
-		load, _, accuracy = loadForecast.neural_net_next_day(all_X, all_y, epochs=epochs, hours_prior=24*(day + 1),
-			save_file=path if newModel else None, model=None if newModel else _loadPeakNetwork(path), structure='3D')
+		load, model, accuracy = loadForecast.neural_net_next_day(all_X, all_y, epochs=epochs, hours_prior=24*(day + 1),
+			model=None if newModel else _loadPeakNetwork(path), structure='3D')
+		if newModel:
+			trained.append((path, model))
 		loads.append(load)
 		accuracies.append(accuracy)
 
@@ -239,6 +242,13 @@ def _peakLikelihood(modelDir, inputDict):
 	for name, accuracy in zip(['tomorrow', 'two_day_peak', 'three_day_peak'], accuracies):
 		outData[name + '_train_accuracy'], outData[name + '_test_accuracy'] = round(accuracy['train'], 2), round(accuracy['test'], 2)
 	outData['load_train_accuracy'], outData['load_test_accuracy'] = outData['tomorrow_train_accuracy'], outData['tomorrow_test_accuracy']
+	# Keep the previous three networks together if any fit or HDF5 export fails.
+	if trained:
+		with tempfile.TemporaryDirectory(dir=modelDir) as folder:
+			for path, model in trained:
+				model.save(pJoin(folder, os.path.basename(path)))
+			for path, _ in trained:
+				os.replace(pJoin(folder, os.path.basename(path)), path)
 	inputDict['newModel'] = 'False'
 	return outData
 

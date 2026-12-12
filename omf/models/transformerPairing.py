@@ -73,7 +73,8 @@ def work(modelDir, inputDict):
 		(folder / 'outputsAll_M2T_NoQ.csv').unlink(missing_ok=True)
 		pairing.TransformerPairing.run(voltage, power, extra, ids, labels, verified, folder, verified is not None)
 	else:
-		(folder / 'outputs_PredictedTransformerLabels.csv').unlink(missing_ok=True)
+		for filename in ('outputs_PredictedTransformerLabels.csv', 'regXDistMatrix.pkl', 'regXDistMatrixIndividual.pkl'):
+			(folder / filename).unlink(missing_ok=True)
 		pairing.TransformerPairingWithDist.run(voltage, power, ids, labels, extra, verified, folder, verified is not None)
 
 	changes = pd.read_csv(folder / 'outputs_ChangedCustomers_M2T.csv', dtype={'customer ID': str}, keep_default_na=False)

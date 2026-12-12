@@ -134,7 +134,7 @@ The raw output files are listed below the outputs. They include `output_LoadvsPy
     - rotation limit of 45 degrees
 3. A second PVWatts run uses clear-sky irradiance with wind speed and temperature set to 0 and tilt set to the absolute site latitude. This reference run leaves the entered tilt unchanged.
 4. The model averages each hour’s PVWatts AC power samples in watts. It matches both hourly series to the summed meter readings converted to watts by UTC timestamp.
-5. The storage trace sums explicit `kwrated` values on enabled OpenDSS `storage.` elements and ratings from legacy `battery.` elements (`kwrated` or `kw`). OpenDSS storage `kw` controls dispatch and does not count as a rating.
+5. The storage trace applies edits, enable and disable commands, and whole-terminal switch operations before summing explicit `kwrated` values on enabled OpenDSS `storage.` elements and ratings from legacy `battery.` elements (`kwrated` or `kw`). OpenDSS storage `kw` controls dispatch and does not count as a rating.
 
 **Optimal upgrades (decaf_cl)**
 
