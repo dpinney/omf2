@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import os
 import random
+from numbers import Integral
 from pathlib import Path
 
 def _max_voltage_deviation(predicted_squared_voltages):
@@ -16,32 +17,69 @@ def _max_voltage_deviation(predicted_squared_voltages):
     return (np.power(squared, 0.5) - 1).max()
 
 
-def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
+def _meter_panel(input_csv_path):
+    """Align all three measurements on the same exact bus IDs and UTC timestamps."""
+    values = ['kw_reading', 'kvar_reading', 'v_reading']
+    data = pd.read_csv(input_csv_path, usecols=['busname', 'datetime', *values],
+                       converters={'busname': str, 'datetime': str})
+    if data.empty or data['busname'].str.strip().eq('').any():
+        raise ValueError("Iowa State requires a nonempty busname for each reading.")
+    data['datetime'] = pd.to_datetime(data['datetime'], utc=True, errors='coerce')
+    if data['datetime'].isna().any():
+        raise ValueError("Missing or invalid meter timestamp.")
+    if data.duplicated(['busname', 'datetime']).any():
+        raise ValueError("Duplicate meter reading for the same bus and timestamp.")
 
+    input_buses = data['busname'].unique().tolist()
+    if len(data) != len(input_buses) * data['datetime'].nunique():
+        raise ValueError("Incomplete meter data. Every bus must have the same timestamps.")
+    # A fixed column order makes seeded training independent of CSV order. Sorting
+    # by length then literal text preserves bus1 ... bus50 in the published fixture.
+    buses = sorted(input_buses, key=lambda name: (len(name), name))
+    panel = data.pivot(index='datetime', columns='busname', values=values).sort_index()
+    p, q, v = (panel[key][buses].to_numpy(dtype=float) for key in values)
+    if not all(np.isfinite(matrix).all() for matrix in (p, q, v)):
+        raise ValueError("Every bus and timestamp requires finite kW, kvar and voltage.")
+    return input_buses, buses, np.hstack((p, q)), v
+
+
+def _selected_columns(nodes_selected, input_buses, buses):
+    """Translate caller positions or literal bus names to the model's column order."""
+    if isinstance(nodes_selected, Integral) and not isinstance(nodes_selected, bool) and nodes_selected == 0:
+        return range(len(buses))
+    if not isinstance(nodes_selected, (list, tuple, range)) or not nodes_selected:
+        raise ValueError("Select 0 for all buses or provide a nonempty list of bus positions or names.")
+    by_name = {name: i for i, name in enumerate(buses)}
+    selected = []
+    for selector in nodes_selected:
+        if isinstance(selector, Integral) and not isinstance(selector, bool) and 0 <= selector < len(input_buses):
+            selector = input_buses[selector]
+        if not isinstance(selector, str) or selector not in by_name:
+            raise ValueError(f"Unknown Iowa State bus selector: {selector!r}")
+        selected.append(by_name[selector])
+    if len(set(selected)) != len(selected):
+        raise ValueError("Duplicate Iowa State bus selection.")
+    return selected
+
+
+def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0):
+    """Run Iowa State hosting capacity with string or Path input and output paths.
+
+    The default 0 selects all buses. A list selects zero-based positions in
+    first-appearance order in the input CSV, or exact bus names (including
+    numeric-looking strings). Results follow the requested selection order.
+    Return the results dataframe and the return value of writing the CSV.
     """
-    Perform pinn hc processing for the wrapped solver workflow.
-    """
+    input_buses, buses, PQ_data, V = _meter_panel(input_csv_path)
+    selectednodes = _selected_columns(nodes_selected, input_buses, buses)
+    node_number = len(buses)
+    output_csv_path = Path(output_csv_path)
+
     import torch
     import torch.nn as nn
     import torch.utils.data as Data
     from torch.autograd import Variable
-    
-    """
 
-    Parameters
-    ----------
-    input_csv_path : str
-        the file path of the input data.
-    output_csv_path : str
-        the file path of the output result data.
-    nodes_selected : list, optional
-        the selected nodes to calculate LHC. The default is 0, whhich means all the nodes are analyzed.
-
-    Returns
-    -------
-    the LHC results.
-
-    """
     def set_device():
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
         # print('Using device:', device)    
@@ -212,14 +250,6 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
     #                     Data loading and formating
     # ********************************************************************************
     batch_size = 200 # batch size for model training
-    node_number = 50 # Customer number
-    data = pd.read_csv(input_csv_path)
-    P = np.array(data['kw_reading']).reshape(node_number,-1).T
-    Q = np.array(data['kvar_reading']).reshape(node_number,-1).T
-    PQ = np.hstack((P, Q))
-    PQ_data = PQ
-    
-    V = np.array(data['v_reading']).reshape(node_number,-1).T
     v_base = 120
     V = V / v_base # convert to Per Unit Value
     V = np.power(V, 2)
@@ -336,12 +366,6 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
     PQ_extreme_record = PQ_extreme_all.copy()
     
     
-    if nodes_selected == 0:
-        selectednodes = [i for i in range(node_number)]
-    else:
-        selectednodes = nodes_selected
-    
-    
     PV_capacity_record_all_nodes = pd.DataFrame({'busname':[], 'kW_hostable': []})
     for node in selectednodes:
         
@@ -389,7 +413,7 @@ def PINN_HC(input_csv_path, output_csv_path, nodes_selected=0 ):
             PV_capacity_record.append(PV_capacity)            
             # print('/========= Extreme Case {0} Results at time point {1}=========/'.format(select_node, i ))    
             # print('|  V_location: {:3d}  | Max PV Capacity for {:3d} is {:5.4f}  |'.format(V_location[0][0]+1, select_node, PV_capacity))
-        node_temp = pd.DataFrame({'busname':['bus'+str(node+1)], 'kW_hostable': min(PV_capacity_record)})
+        node_temp = pd.DataFrame({'busname':[buses[node]], 'kW_hostable': min(PV_capacity_record)})
         PV_capacity_record_all_nodes = pd.concat([PV_capacity_record_all_nodes, node_temp]).reset_index(drop=True)
 
     
