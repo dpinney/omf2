@@ -1,0 +1,45 @@
+name: Compare REopt builds
+on:
+  push:
+    branches: [bench-reopt-cold-1-10]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.repository == 'dpinney/omf2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            omf/solvers/reopt_jl
+            scripts
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: nreca-bts/omf
+          ref: 6c27de10ec3d46c912a758064dabedf00f177321
+          path: base
+          persist-credentials: false
+          sparse-checkout: omf/solvers/reopt_jl
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Baseline install and offline annual solve
+        run: |
+          lscpu | head -25
+          python -u scripts/benchmark_reopt.py run base base.json
+      - name: Candidate install and offline annual solve
+        if: success() || failure()
+        run: python -u scripts/benchmark_reopt.py run . candidate.json
+      - name: Compare sizes, lifecycle costs, dispatch and outages
+        run: python scripts/benchmark_reopt.py compare base.json candidate.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() || failure()
+        with:
+          name: reopt-comparison
+          path: |
+            base.json
+            candidate.json
+          retention-days: 7
